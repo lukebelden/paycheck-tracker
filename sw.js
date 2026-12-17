@@ -15,7 +15,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // never touch GitHub API calls
   e.respondWith(
-    fetch(e.request, { cache: 'no-cache' }) // always check GitHub for a newer copy, so pages and scripts never mismatch
+    fetch(e.request.url, { cache: 'no-cache' }) // always check GitHub for a newer copy, so pages and scripts never mismatch
       .then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res; })
       .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html')))
   );
