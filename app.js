@@ -1,0 +1,603 @@
+(() => {
+'use strict';
+
+/* ---------- helpers ---------- */
+const KEY = 'pt-data-v1', SYNC_KEY = 'pt-sync-v1', GIST_FILE = 'paycheck-tracker-data.json';
+const $ = id => document.getElementById(id);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const today = () => ymd(new Date());
+const sum = (l, f) => l.reduce((t, x) => t + f(x), 0);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = n => (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtH = h => (Math.round(h * 100) / 100) + 'h';
+const fmtDate = (s, o = { weekday: 'short', month: 'short', day: 'numeric' }) => parse(s).toLocaleDateString('en-US', o);
+const fmtTime = t => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}${m ? ':' + pad(m) : ''}${h < 12 ? 'am' : 'pm'}`; };
+const mins = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const daysUntil = s => Math.round((parse(s) - parse(today())) / 864e5);
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const FREQ = {
+  weekly: { label: 'Weekly', m: 52 / 12 },
+  biweekly: { label: 'Every 2 weeks', m: 26 / 12 },
+  monthly: { label: 'Monthly', m: 1 },
+  quarterly: { label: 'Every 3 months', m: 1 / 3 },
+  yearly: { label: 'Yearly', m: 1 / 12 }
+};
+const CATS = ['Housing', 'Utilities', 'Phone & internet', 'Transportation', 'Insurance', 'Streaming', 'Music', 'Gaming', 'Software', 'Fitness', 'Food', 'Loans & credit', 'Other'];
+const QUICK = [
+  ['Rent', 'bill', 'Housing', 'monthly'], ['Electric', 'bill', 'Utilities', 'monthly'], ['Phone', 'bill', 'Phone & internet', 'monthly'],
+  ['Internet', 'bill', 'Phone & internet', 'monthly'], ['Car insurance', 'bill', 'Insurance', 'monthly'], ['Car payment', 'bill', 'Loans & credit', 'monthly'],
+  ['Netflix', 'subscription', 'Streaming', 'monthly'], ['Spotify', 'subscription', 'Music', 'monthly'], ['Xbox Game Pass', 'subscription', 'Gaming', 'monthly'],
+  ['Gym', 'subscription', 'Fitness', 'monthly'], ['Amazon Prime', 'subscription', 'Other', 'yearly']
+];
+
+/* ---------- data ---------- */
+function defaults() {
+  return {
+    settings: { taxPct: 0, weekStart: 1, jobs: [], activeJob: null, updatedAt: 0 },
+    shifts: [],
+    bills: []
+  };
+}
+// A job template: pay rate, usual hours, unpaid break and the usual week of shifts.
+// The default week is 4 shifts x (8.5h - 30 min unpaid break) = 32 paid hours.
+function newJob(name) {
+  return { id: uid(), name: name || 'New job', rate: 0, weeklyHours: 32, breakMin: 30,
+    template: [1, 2, 3, 4].map(day => ({ day, start: '09:00', end: '17:30' })) };
+}
+function normalize(d) {
+  const base = defaults(), st = { ...base.settings, ...(d && d.settings) };
+  if (!Array.isArray(st.jobs)) st.jobs = [];
+  if (st.job !== undefined && !st.jobs.length) { // data saved before multiple jobs existed
+    st.jobs.push({ ...newJob(st.job), id: 'job-1', rate: +st.rate || 0, weeklyHours: +st.weeklyHours || 0, breakMin: +st.breakMin || 0, template: st.template || [] });
+    st.activeJob = 'job-1';
+  }
+  for (const k of ['job', 'rate', 'weeklyHours', 'breakMin', 'template']) delete st[k];
+  return {
+    settings: st,
+    shifts: Array.isArray(d && d.shifts) ? d.shifts : [],
+    bills: Array.isArray(d && d.bills) ? d.bills : []
+  };
+}
+function load() {
+  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return normalize(d); } catch (e) { }
+  return defaults();
+}
+let data = load();
+const S = () => data.settings;
+const jobs = () => S().jobs || [];
+const J = () => jobs().find(j => j.id === S().activeJob) || jobs()[0] || null;
+const jobName = id => (jobs().find(j => j.id === id) || {}).name || '';
+const jobPicker = () => jobs().length > 1 ? `<label class="pick">Job <select id="jobPick">${jobs().map(j => `<option value="${esc(j.id)}"${J() && J().id === j.id ? ' selected' : ''}>${esc(j.name)}</option>`).join('')}</select></label>` : '';
+const live = l => l.filter(x => !x.deleted);
+function persist() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { } }
+function commit() { persist(); render(); queueSync(); }
+function touchSettings() { S().updatedAt = Date.now(); persist(); queueSync(); }
+
+/* ---------- shifts ---------- */
+function shiftHours(s) { let d = mins(s.end) - mins(s.start); if (d <= 0) d += 1440; return Math.max(0, (d - (+s.breakMin || 0)) / 60); }
+const rateOf = s => (s.rate === undefined || s.rate === null || s.rate === '') ? (J() ? +J().rate || 0 : 0) : +s.rate;
+const shiftPay = s => shiftHours(s) * rateOf(s);
+const net = g => g * (1 - (+S().taxPct || 0) / 100);
+const weekOf = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); return addDays(x, -((x.getDay() - S().weekStart + 7) % 7)); };
+const byTime = (a, b) => (a.date + a.start).localeCompare(b.date + b.start);
+const shiftsBetween = (a, b) => live(data.shifts).filter(s => s.date >= a && s.date <= b).sort(byTime);
+
+/* ---------- bills ---------- */
+function addMonths(s, n, day) {
+  const d = parse(s), y = d.getFullYear(), m = d.getMonth() + n;
+  const dim = new Date(y, m + 1, 0).getDate();
+  return ymd(new Date(y, m, Math.min(day || d.getDate(), dim)));
+}
+function advance(b, s) {
+  switch (b.freq) {
+    case 'weekly': return ymd(addDays(parse(s), 7));
+    case 'biweekly': return ymd(addDays(parse(s), 14));
+    case 'monthly': return addMonths(s, 1, b.day);
+    case 'quarterly': return addMonths(s, 3, b.day);
+    default: return addMonths(s, 12, b.day);
+  }
+}
+const monthly = b => (+b.amount || 0) * (FREQ[b.freq] || FREQ.monthly).m;
+function dueText(s) {
+  const n = daysUntil(s);
+  if (n < 0) return `<span class="due-late">${-n} day${n === -1 ? '' : 's'} overdue</span>`;
+  if (n === 0) return '<span class="due-soon">Due today</span>';
+  if (n === 1) return '<span class="due-soon">Due tomorrow</span>';
+  if (n <= 7) return `<span class="due-soon">Due in ${n} days</span>`;
+  return `Due ${fmtDate(s, { month: 'short', day: 'numeric' })}`;
+}
+function billRow(b, withPaid) {
+  return `<li class="item" data-act="edit-bill" data-id="${esc(b.id)}" role="button" tabindex="0">
+    <div class="grow"><b>${esc(b.name)}<span class="badge${b.type === 'subscription' ? ' sub' : ''}">${b.type === 'subscription' ? 'Sub' : 'Bill'}</span></b>
+    <small>${dueText(b.next)} · ${esc((FREQ[b.freq] || FREQ.monthly).label)}${b.autopay ? ' · Autopay' : ''}</small></div>
+    <span class="amt out">${money(+b.amount || 0)}</span>
+    ${withPaid ? `<button type="button" class="paid" data-act="paid" data-id="${esc(b.id)}">Paid</button>` : ''}
+  </li>`;
+}
+
+/* ---------- views ---------- */
+let tab = 'home', viewWeek = weekOf(new Date()), billFilter = 'all';
+
+function render() {
+  for (const t of ['home', 'schedule', 'bills', 'settings']) $('tab-' + t).hidden = t !== tab;
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  if (tab === 'home') renderHome();
+  else if (tab === 'schedule') renderSchedule();
+  else if (tab === 'bills') renderBills();
+  else renderSettings();
+}
+
+function renderHome() {
+  const ws = weekOf(new Date()), wk = shiftsBetween(ymd(ws), ymd(addDays(ws, 6)));
+  const hrs = sum(wk, shiftHours), pay = sum(wk, shiftPay);
+  const goalH = sum(jobs(), j => +j.weeklyHours || 0), estWeek = sum(jobs(), j => (+j.weeklyHours || 0) * (+j.rate || 0)), estMonth = net(estWeek * 52 / 12);
+  const bills = live(data.bills), billsMo = sum(bills, monthly), left = estMonth - billsMo;
+  const pct = estMonth > 0 ? Math.min(100, billsMo / estMonth * 100) : 0;
+  const t = today();
+  const next = live(data.shifts).filter(s => s.date >= t).sort(byTime).slice(0, 3);
+  const soon = ymd(addDays(new Date(), 14));
+  const due = bills.filter(b => b.next <= soon).sort((a, b) => a.next.localeCompare(b.next));
+  const mStart = t.slice(0, 8) + '01', mEnd = ymd(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0));
+  const mShifts = shiftsBetween(mStart, mEnd);
+
+  $('tab-home').innerHTML = `
+  ${J() && +J().rate ? '' : `<p class="empty" style="margin-top:16px">${J() ? `Set the hourly rate for ${esc(J().name)}` : 'Start by adding your job, hourly rate and usual hours'}. <button type="button" class="btn small" data-tab="settings">Open Settings</button></p>`}
+  <div class="hero">
+    <p class="lbl">This week${jobs().length > 1 ? ', all jobs' : J() ? ' at ' + esc(J().name) : ''}</p>
+    <p class="big">${money(pay)}</p>
+    <p>${fmtH(hrs)} scheduled of ${fmtH(goalH)} · full week is ${money(estWeek)}${S().taxPct ? ` · about ${money(net(pay))} after tax` : ''}</p>
+    <div class="meter" aria-label="Hours scheduled"><span style="width:${goalH ? Math.min(100, hrs / goalH * 100) : 0}%"></span></div>
+  </div>
+  <div class="stats">
+    <div class="stat"><span>Monthly pay</span><b class="inc">${money(estMonth)}</b><small>${goalH}h/week${jobs().length > 1 ? `, ${jobs().length} jobs` : ''}${S().taxPct ? `, after ${S().taxPct}% tax` : ', before tax'}</small></div>
+    <div class="stat"><span>Monthly bills</span><b class="out">${money(billsMo)}</b><small>${bills.length} recurring</small></div>
+    <div class="stat"><span>Left over</span><b class="${left < 0 ? 'out' : ''}">${money(left)}</b><small>per month</small></div>
+  </div>
+  <div class="split"><div class="bar"><span style="width:${pct}%"></span></div>
+    <p>${bills.length ? `${pct.toFixed(0)}% of your monthly pay goes to bills and subscriptions.` : 'Add your bills and subscriptions to see how much of your pay they take.'}
+    ${mShifts.length ? ` So far this month: ${fmtH(sum(mShifts, shiftHours))} scheduled, ${money(sum(mShifts, shiftPay))} gross.` : ''}</p></div>
+
+  <h2>Next shifts</h2>
+  ${next.length ? `<ul class="list">${next.map(s => `<li class="item" data-act="edit-shift" data-id="${esc(s.id)}" role="button" tabindex="0">
+      <div class="grow"><b>${fmtDate(s.date)}${jobs().length > 1 && jobName(s.jobId) ? ' · ' + esc(jobName(s.jobId)) : ''}</b><small>${fmtTime(s.start)} to ${fmtTime(s.end)} · ${fmtH(shiftHours(s))} paid</small></div>
+      <span class="amt inc">${money(shiftPay(s))}</span></li>`).join('')}</ul>`
+    : `<p class="empty">No upcoming shifts. <button type="button" class="btn small" data-act="goto-schedule">Fill this week from your template</button></p>`}
+
+  <h2>Due in the next 2 weeks</h2>
+  ${due.length ? `<ul class="list">${due.map(b => billRow(b, true)).join('')}</ul>`
+    : `<p class="empty">${bills.length ? 'Nothing due in the next 2 weeks.' : 'No bills yet.'} <button type="button" class="btn small" data-act="add-bill">Add a bill</button></p>`}`;
+}
+
+function renderSchedule() {
+  const ws = viewWeek, a = ymd(ws), b = ymd(addDays(ws, 6)), list = shiftsBetween(a, b), t = today();
+  const hrs = sum(list, shiftHours), pay = sum(list, shiftPay);
+  const isNow = a === ymd(weekOf(new Date()));
+  const days = [...Array(7)].map((_, i) => addDays(ws, i));
+  $('tab-schedule').innerHTML = `
+  <div class="weeknav">
+    <button type="button" data-act="week" data-d="-1" aria-label="Previous week">‹</button>
+    <div><b>${fmtDate(a, { month: 'short', day: 'numeric' })} – ${fmtDate(b, { month: 'short', day: 'numeric' })}</b><small>${isNow ? 'This week' : fmtDate(a, { year: 'numeric' })}</small></div>
+    <button type="button" data-act="week" data-d="1" aria-label="Next week">›</button>
+  </div>
+  <div class="stats">
+    <div class="stat"><span>Paid hours</span><b>${fmtH(hrs)}</b><small>goal ${fmtH(sum(jobs(), j => +j.weeklyHours || 0))}</small></div>
+    <div class="stat"><span>Gross pay</span><b class="inc">${money(pay)}</b><small>${list.length} shift${list.length === 1 ? '' : 's'}</small></div>
+    <div class="stat"><span>${S().taxPct ? 'After tax' : 'Breaks'}</span><b>${S().taxPct ? money(net(pay)) : fmtH(sum(list, s => (+s.breakMin || 0) / 60))}</b><small>${S().taxPct ? `${S().taxPct}% est.` : 'unpaid'}</small></div>
+  </div>
+  <div class="row-btns">
+    ${jobPicker()}
+    <button type="button" class="btn" data-act="fill">${J() ? 'Fill week: ' + esc(J().name) : 'Fill week from template'}</button>
+    ${isNow ? '' : '<button type="button" class="btn ghost" data-act="week" data-d="0">Back to this week</button>'}
+  </div>
+  <ul class="days">${days.map(d => {
+    const k = ymd(d), ss = list.filter(s => s.date === k);
+    return `<li class="${k === t ? 'today' : ''}">
+      <div class="dname"><b>${DAYS[d.getDay()]}</b><span>${d.getDate()}</span></div>
+      <div class="dsh">${ss.map(s => `<button type="button" class="shift" data-act="edit-shift" data-id="${esc(s.id)}">
+        <span>${fmtTime(s.start)}–${fmtTime(s.end)}</span><small>${jobs().length > 1 && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}${fmtH(shiftHours(s))} · ${money(shiftPay(s))}${s.note ? ' · ' + esc(s.note) : ''}</small></button>`).join('') || '<span class="off">Off</span>'}</div>
+      <button type="button" class="add" data-act="add-shift" data-date="${k}" aria-label="Add shift on ${DAYS_LONG[d.getDay()]}">+</button>
+    </li>`;
+  }).join('')}</ul>`;
+}
+
+function renderBills() {
+  const all = live(data.bills).sort((a, b) => a.next.localeCompare(b.next));
+  const shown = all.filter(b => billFilter === 'all' || b.type === billFilter);
+  const mo = sum(all, monthly), subs = all.filter(b => b.type === 'subscription');
+  const cats = {};
+  for (const b of all) cats[b.category || 'Other'] = (cats[b.category || 'Other'] || 0) + monthly(b);
+  const catList = Object.entries(cats).sort((a, b) => b[1] - a[1]), top = catList.length ? catList[0][1] : 1;
+  $('tab-bills').innerHTML = `
+  <div class="stats">
+    <div class="stat"><span>Per month</span><b class="out">${money(mo)}</b><small>${all.length} recurring</small></div>
+    <div class="stat"><span>Per year</span><b>${money(mo * 12)}</b><small>all bills</small></div>
+    <div class="stat"><span>Subscriptions</span><b>${money(sum(subs, monthly))}</b><small>${subs.length} per month</small></div>
+  </div>
+  <div class="row-btns"><button type="button" class="btn" data-act="add-bill">Add bill or subscription</button></div>
+  <div class="chips" aria-label="Quick add">${QUICK.map((q, i) => `<button type="button" data-act="quick" data-i="${i}">+ ${esc(q[0])}</button>`).join('')}</div>
+  <div class="seg" role="tablist">${[['all', 'All'], ['subscription', 'Subscriptions'], ['bill', 'Bills']].map(([k, l]) => `<button type="button" class="${billFilter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}</button>`).join('')}</div>
+  <h2>${billFilter === 'all' ? 'Everything' : billFilter === 'bill' ? 'Bills' : 'Subscriptions'}, by due date</h2>
+  ${shown.length ? `<ul class="list">${shown.map(b => billRow(b, true)).join('')}</ul>` : '<p class="empty">Nothing here yet. Use the buttons above to add one.</p>'}
+  ${catList.length ? `<h2>Where it goes each month</h2><div class="cats">${catList.map(([c, v]) => `<div class="cat"><span>${esc(c)}</span><div class="track"><span style="width:${v / top * 100}%"></span></div><b>${money(v)}</b></div>`).join('')}</div>` : ''}`;
+}
+
+function renderSettings() {
+  const s = S(), j = J(), tpl = j ? j.template || [] : [];
+  const tplHours = j ? sum(tpl, r => shiftHours({ ...r, breakMin: j.breakMin })) : 0;
+  $('tab-settings').innerHTML = `
+  <h2>Jobs</h2>
+  ${jobs().length ? `<ul class="list">${jobs().map(x => `<li class="item" data-act="job-use" data-id="${esc(x.id)}" role="button" tabindex="0">
+      <div class="grow"><b>${esc(x.name)}${j && x.id === j.id ? '<span class="badge">Selected</span>' : ''}</b>
+      <small>${money(+x.rate || 0)}/h · ${fmtH(+x.weeklyHours || 0)} a week · ${esc(x.breakMin)} min unpaid break</small></div>
+      <span class="amt inc">${money((+x.rate || 0) * (+x.weeklyHours || 0))}<small>/week</small></span></li>`).join('')}</ul>`
+    : '<p class="empty">No jobs yet. Add one to start tracking shifts and pay.</p>'}
+  <div class="row-btns"><button type="button" class="btn" data-act="job-add">Add a job</button></div>
+  ${j ? `
+  <h2>Edit ${esc(j.name)}</h2>
+  <div class="panel">
+    <label>Workplace <input id="setJob" value="${esc(j.name)}"></label>
+    <div class="two">
+      <label>Hourly rate ($) <input id="setRate" type="number" step="0.01" min="0" inputmode="decimal" value="${esc(j.rate)}"></label>
+      <label>Hours per week <input id="setHours" type="number" step="0.5" min="0" inputmode="decimal" value="${esc(j.weeklyHours)}"></label>
+    </div>
+    <label>Unpaid break per shift (min) <input id="setBreak" type="number" step="5" min="0" inputmode="numeric" value="${esc(j.breakMin)}"></label>
+    <p class="note">A new rate applies to new shifts. Shifts you already added keep the rate they were saved with.</p>
+    <h3 class="sub">Usual week</h3>
+    <p class="note">"Fill week" adds these shifts for ${esc(j.name)}: ${fmtH(tplHours)} of paid time, after the ${esc(j.breakMin)}-minute unpaid break on each shift.</p>
+    <div id="tplRows">${tpl.map((r, i) => `<div class="trow">
+      <label>Day <select data-tpl="${i}" data-k="day">${DAYS.map((d, k) => `<option value="${k}"${+r.day === k ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
+      <label>Start <input type="time" data-tpl="${i}" data-k="start" value="${esc(r.start)}"></label>
+      <label>End <input type="time" data-tpl="${i}" data-k="end" value="${esc(r.end)}"></label>
+      <button type="button" data-act="tpl-del" data-i="${i}" aria-label="Remove">×</button></div>`).join('')}</div>
+    <div class="row-btns"><button type="button" class="btn ghost small" data-act="tpl-add">Add a day</button>
+      <button type="button" class="btn danger" data-act="job-del">Delete this job</button></div>
+  </div>` : ''}
+
+  <h2>Pay and calendar</h2>
+  <div class="panel">
+    <div class="two">
+      <label>Tax estimate (%) <input id="setTax" type="number" step="0.5" min="0" max="60" inputmode="decimal" value="${esc(s.taxPct)}"></label>
+      <label>Week starts on <select id="setWeek">${DAYS_LONG.map((d, i) => `<option value="${i}"${+s.weekStart === i ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
+    </div>
+    <p class="note">Leave tax at 0 to see gross pay.</p>
+  </div>
+
+  <h2>Sync between phone and computer</h2>
+  <div class="panel">
+    ${sync.token ? `
+      <p>Connected. Your data is saved to a private GitHub Gist and stays in step on every device you connect.</p>
+      <p class="status" id="syncStatus">${esc(syncStatusText())}</p>
+      <div class="row-btns"><button type="button" class="btn" data-act="sync-now">Sync now</button><button type="button" class="btn ghost" data-act="sync-off">Disconnect this device</button></div>`
+    : `
+      <p>Sync keeps your shifts and bills the same on your phone and computer. It saves them in a private (secret) Gist on your GitHub account.</p>
+      <p class="note">1. <a href="https://github.com/settings/tokens/new?scopes=gist&description=Paycheck%20Tracker" target="_blank" rel="noopener">Create a GitHub token</a> with only the <b>gist</b> box ticked (set "Expiration" to what you like).<br>
+      2. Paste it below and press Connect. Do the same on your other device with the same token.<br>
+      The token is kept only in this browser.</p>
+      <label>GitHub token <input id="tokenIn" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_..."></label>
+      <div class="row-btns"><button type="button" class="btn" data-act="sync-on">Connect</button></div>
+      <p class="status" id="syncStatus">${esc(syncMsg)}</p>`}
+  </div>
+
+  <h2>Backup</h2>
+  <div class="panel">
+    <div class="row-btns">
+      <button type="button" class="btn ghost" data-act="export">Download backup</button>
+      <label class="btn ghost" style="margin:0;color:var(--ink)">Restore from backup<input type="file" id="importIn" accept="application/json,.json" hidden></label>
+      <button type="button" class="btn danger" data-act="reset">Erase all data on this device</button>
+    </div>
+    <p class="note">Restoring merges the backup with what is already here.</p>
+  </div>`;
+}
+
+/* ---------- dialogs ---------- */
+let editShiftId = null, editBillId = null;
+
+function openShift(id, date) {
+  const s = id ? data.shifts.find(x => x.id === id) : null;
+  editShiftId = s ? s.id : null;
+  const job = s ? (jobs().find(x => x.id === s.jobId) || null) : J();
+  $('sJob').innerHTML = jobs().map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('') + (s && s.jobId && !job ? '<option value="">(deleted job)</option>' : '');
+  $('sJob').value = job ? job.id : '';
+  $('sJobRow').hidden = jobs().length < 2 && !(s && s.jobId && !job);
+  const tplDay = date && job ? (job.template || []).find(r => +r.day === parse(date).getDay()) : null;
+  $('shiftTitle').textContent = s ? 'Edit shift' : 'Add shift';
+  $('sDate').value = s ? s.date : (date || today());
+  $('sStart').value = s ? s.start : (tplDay ? tplDay.start : '09:00');
+  $('sEnd').value = s ? s.end : (tplDay ? tplDay.end : '17:30');
+  $('sBreak').value = s ? (s.breakMin ?? 0) : (job ? job.breakMin : 30);
+  $('sRate').value = s ? rateOf(s) : (job ? job.rate : 0);
+  $('sNote').value = s ? (s.note || '') : '';
+  $('sDelete').hidden = !s;
+  shiftCalc();
+  $('shiftDlg').showModal();
+}
+function shiftCalc() {
+  const st = $('sStart').value, en = $('sEnd').value;
+  if (!st || !en) { $('sCalc').textContent = ''; return; }
+  const s = { start: st, end: en, breakMin: +$('sBreak').value || 0, rate: +$('sRate').value || 0 };
+  $('sCalc').textContent = `${fmtH(shiftHours(s))} paid · ${money(shiftPay(s))}`;
+}
+$('shiftDlg').addEventListener('close', () => {
+  const v = $('shiftDlg').returnValue; $('shiftDlg').returnValue = '';
+  if (v === 'save') {
+    const rec = {
+      id: editShiftId || uid(), jobId: $('sJob').value || null, date: $('sDate').value, start: $('sStart').value, end: $('sEnd').value,
+      breakMin: +$('sBreak').value || 0, rate: +$('sRate').value || 0, note: $('sNote').value.trim(), updatedAt: Date.now()
+    };
+    const i = data.shifts.findIndex(x => x.id === rec.id);
+    if (i >= 0) data.shifts[i] = rec; else data.shifts.push(rec);
+    viewWeek = weekOf(parse(rec.date));
+    commit();
+  } else if (v === 'delete' && editShiftId) {
+    const s = data.shifts.find(x => x.id === editShiftId), prev = { ...s };
+    Object.assign(s, { deleted: true, updatedAt: Date.now() });
+    commit();
+    toast('Shift deleted', () => { Object.assign(s, prev, { deleted: false, updatedAt: Date.now() }); commit(); });
+  }
+});
+
+function openBill(id, preset) {
+  const b = id ? data.bills.find(x => x.id === id) : null;
+  editBillId = b ? b.id : null;
+  const p = b || preset || {};
+  $('billTitle').textContent = b ? 'Edit ' + (b.type === 'bill' ? 'bill' : 'subscription') : 'Add bill or subscription';
+  $('bName').value = p.name || '';
+  $('bAmount').value = p.amount ?? '';
+  $('bType').value = p.type || 'subscription';
+  $('bFreq').value = p.freq || 'monthly';
+  $('bNext').value = p.next || today();
+  $('bCat').value = p.category || 'Other';
+  $('bAuto').checked = !!p.autopay;
+  $('bNote').value = p.note || '';
+  $('bDelete').hidden = !b;
+  $('billDlg').showModal();
+  if (!b) setTimeout(() => (p.name ? $('bAmount') : $('bName')).focus(), 50);
+}
+$('billDlg').addEventListener('close', () => {
+  const v = $('billDlg').returnValue; $('billDlg').returnValue = '';
+  if (v === 'save') {
+    const old = editBillId ? data.bills.find(x => x.id === editBillId) : null;
+    const next = $('bNext').value;
+    const rec = {
+      ...(old || {}), id: editBillId || uid(), name: $('bName').value.trim(), amount: +$('bAmount').value || 0,
+      type: $('bType').value, freq: $('bFreq').value, next, day: parse(next).getDate(), category: $('bCat').value,
+      autopay: $('bAuto').checked, note: $('bNote').value.trim(), updatedAt: Date.now()
+    };
+    const i = data.bills.findIndex(x => x.id === rec.id);
+    if (i >= 0) data.bills[i] = rec; else data.bills.push(rec);
+    commit();
+  } else if (v === 'delete' && editBillId) {
+    const b = data.bills.find(x => x.id === editBillId), prev = { ...b };
+    Object.assign(b, { deleted: true, updatedAt: Date.now() });
+    commit();
+    toast(`${b.name} deleted`, () => { Object.assign(b, prev, { deleted: false, updatedAt: Date.now() }); commit(); });
+  }
+});
+$('bFreq').innerHTML = Object.entries(FREQ).map(([k, f]) => `<option value="${k}">${f.label}</option>`).join('');
+$('bCat').innerHTML = CATS.map(c => `<option>${esc(c)}</option>`).join('');
+for (const id of ['sStart', 'sEnd', 'sBreak', 'sRate']) $(id).addEventListener('input', shiftCalc);
+$('sJob').addEventListener('change', () => { // new shift: take the chosen job's rate and break
+  const job = jobs().find(x => x.id === $('sJob').value);
+  if (job && !editShiftId) { $('sRate').value = job.rate; $('sBreak').value = job.breakMin; shiftCalc(); }
+});
+
+/* ---------- toast ---------- */
+let toastTimer, toastUndo;
+function toast(msg, undo) {
+  $('toastMsg').textContent = msg;
+  toastUndo = undo; $('toastUndo').hidden = !undo;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5000);
+}
+$('toastUndo').addEventListener('click', () => { $('toast').hidden = true; if (toastUndo) toastUndo(); toastUndo = null; });
+
+/* ---------- actions ---------- */
+function fillWeek() {
+  const job = J();
+  if (!job) { toast('Add a job in Settings first'); return; }
+  const tpl = job.template || [], ws = viewWeek;
+  let n = 0; const added = [];
+  for (const r of tpl) {
+    const date = ymd(addDays(ws, (+r.day - S().weekStart + 7) % 7));
+    if (live(data.shifts).some(s => s.date === date && (s.jobId || job.id) === job.id)) continue;
+    const rec = { id: uid(), jobId: job.id, date, start: r.start, end: r.end, breakMin: +job.breakMin || 0, rate: +job.rate || 0, note: '', updatedAt: Date.now() };
+    data.shifts.push(rec); added.push(rec); n++;
+  }
+  commit();
+  toast(n ? `Added ${n} ${esc(job.name)} shift${n === 1 ? '' : 's'}` : `Those days already have ${job.name} shifts`,
+    n ? () => { for (const r of added) Object.assign(r, { deleted: true, updatedAt: Date.now() }); commit(); } : null);
+}
+function markPaid(id) {
+  const b = data.bills.find(x => x.id === id); if (!b) return;
+  const prev = { next: b.next, lastPaid: b.lastPaid, history: (b.history || []).slice() };
+  b.history = [{ date: today(), amount: +b.amount || 0, due: b.next }, ...(b.history || [])].slice(0, 24);
+  b.lastPaid = today();
+  b.next = advance(b, b.next);
+  b.updatedAt = Date.now();
+  commit();
+  toast(`${b.name} paid. Next due ${fmtDate(b.next, { month: 'short', day: 'numeric' })}`, () => { Object.assign(b, prev, { updatedAt: Date.now() }); commit(); });
+}
+
+document.addEventListener('click', e => {
+  const tabBtn = e.target.closest('[data-tab]');
+  if (tabBtn) { go(tabBtn.dataset.tab); return; }
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const act = el.dataset.act;
+  if (act === 'paid') { e.stopPropagation(); markPaid(el.dataset.id); }
+  else if (act === 'edit-shift') openShift(el.dataset.id);
+  else if (act === 'add-shift') openShift(null, el.dataset.date);
+  else if (act === 'edit-bill') openBill(el.dataset.id);
+  else if (act === 'add-bill') openBill(null);
+  else if (act === 'quick') { const q = QUICK[+el.dataset.i]; openBill(null, { name: q[0], type: q[1], category: q[2], freq: q[3] }); }
+  else if (act === 'filter') { billFilter = el.dataset.f; render(); }
+  else if (act === 'week') { const d = +el.dataset.d; viewWeek = d ? addDays(viewWeek, 7 * d) : weekOf(new Date()); render(); }
+  else if (act === 'fill') fillWeek();
+  else if (act === 'goto-schedule') { viewWeek = weekOf(new Date()); go('schedule'); fillWeek(); }
+  else if (act === 'tpl-add' && J()) { J().template.push({ day: 5, start: '09:00', end: '17:30' }); touchSettings(); render(); }
+  else if (act === 'tpl-del' && J()) { J().template.splice(+el.dataset.i, 1); touchSettings(); render(); }
+  else if (act === 'job-use') { S().activeJob = el.dataset.id; touchSettings(); render(); }
+  else if (act === 'job-add') {
+    const j = newJob(jobs().length ? 'Second job' : 'My job'); S().jobs.push(j); S().activeJob = j.id; touchSettings(); render();
+    setTimeout(() => { const f = $('setJob'); if (f) { f.focus(); f.select(); f.scrollIntoView({ block: 'center' }); } }, 50);
+  }
+  else if (act === 'job-del' && J()) {
+    const j = J(), i = jobs().indexOf(j);
+    if (confirm(`Delete the ${j.name} job? Shifts you already logged for it stay, with their pay.`)) {
+      S().jobs.splice(i, 1); S().activeJob = jobs().length ? jobs()[0].id : null; touchSettings(); render();
+      toast(`${j.name} deleted`, () => { S().jobs.splice(i, 0, j); S().activeJob = j.id; touchSettings(); render(); });
+    }
+  }
+  else if (act === 'sync-on') connectSync();
+  else if (act === 'sync-now') doSync();
+  else if (act === 'sync-off') { if (confirm('Disconnect sync on this device? Your data stays here and in the Gist.')) { sync = {}; saveSync(); syncMsg = ''; setSyncUI(); render(); } }
+  else if (act === 'export') exportData();
+  else if (act === 'reset') { if (confirm('Erase all shifts, bills and settings on this device? If sync is on, other devices keep their copy.')) { data = defaults(); sync = {}; saveSync(); persist(); setSyncUI(); render(); } }
+});
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('li[data-act]')) { e.preventDefault(); e.target.click(); }
+});
+$('syncBtn').addEventListener('click', () => { if (sync.token) doSync(); else go('settings'); });
+
+// settings fields save on change without re-rendering mid-typing
+document.addEventListener('change', e => {
+  const t = e.target, s = S();
+  const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0], setBreak: ['breakMin', v => +v || 0] };
+  const map = { setTax: ['taxPct', v => Math.min(60, Math.max(0, +v || 0))], setWeek: ['weekStart', v => +v] };
+  if (t.id === 'jobPick') { s.activeJob = t.value; touchSettings(); render(); }
+  else if (jobMap[t.id] && J()) { const [k, f] = jobMap[t.id]; J()[k] = f(t.value); touchSettings(); render(); }
+  else if (map[t.id]) {
+    const [k, f] = map[t.id]; s[k] = f(t.value);
+    if (k === 'weekStart') viewWeek = weekOf(new Date());
+    touchSettings();
+  } else if (t.dataset.tpl !== undefined && J()) {
+    const r = J().template[+t.dataset.tpl]; r[t.dataset.k] = t.dataset.k === 'day' ? +t.value : t.value;
+    touchSettings(); render();
+  } else if (t.id === 'importIn' && t.files[0]) importData(t.files[0]);
+});
+
+function exportData() {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `paycheck-tracker-${today()}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function importData(file) {
+  file.text().then(txt => { data = merge(data, normalize(JSON.parse(txt))); commit(); toast('Backup restored'); })
+    .catch(() => toast('That file is not a Paycheck Tracker backup'));
+}
+
+/* ---------- routing ---------- */
+function go(t) { tab = t; if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t); render(); window.scrollTo(0, 0); }
+function fromHash() { const h = location.hash.slice(1); if (['home', 'schedule', 'bills', 'settings'].includes(h)) tab = h; }
+addEventListener('hashchange', () => { fromHash(); render(); });
+
+/* ---------- sync (private GitHub Gist) ---------- */
+let sync = (() => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch (e) { return {}; } })();
+let syncing = false, again = false, syncTimer, syncMsg = '', syncState = '';
+function saveSync() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch (e) { } }
+function syncStatusText() {
+  if (syncState === 'busy') return 'Syncing…';
+  if (syncState === 'err') return syncMsg;
+  return sync.last ? 'Last synced ' + new Date(sync.last).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Not synced yet';
+}
+function setSyncUI() {
+  const dot = $('syncDot'), txt = $('syncText');
+  dot.className = 'dot' + (!sync.token ? '' : syncState === 'busy' ? ' busy' : syncState === 'err' ? ' err' : ' ok');
+  txt.textContent = !sync.token ? 'On this device' : syncState === 'busy' ? 'Syncing…' : syncState === 'err' ? 'Sync problem' : 'Synced';
+  const st = $('syncStatus'); if (st) st.textContent = sync.token ? syncStatusText() : syncMsg;
+}
+function queueSync() { if (!sync.token) return; clearTimeout(syncTimer); syncTimer = setTimeout(doSync, 2500); }
+
+async function gh(path, opt = {}) {
+  const r = await fetch('https://api.github.com' + path, {
+    ...opt, cache: 'no-store',
+    headers: { Authorization: 'Bearer ' + sync.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opt.body ? { 'Content-Type': 'application/json' } : {}) }
+  });
+  if (r.status === 401) throw new Error('GitHub did not accept the token. Check it has the gist permission and has not expired.');
+  if (r.status === 404) { const e = new Error('Gist not found'); e.code = 404; throw e; }
+  if (!r.ok) throw new Error('GitHub error ' + r.status + '. Try again in a minute.');
+  return r.json();
+}
+async function findGist() {
+  for (let p = 1; p <= 10; p++) {
+    const list = await gh(`/gists?per_page=100&page=${p}`);
+    const g = list.find(g => g.files && g.files[GIST_FILE]);
+    if (g) return g.id;
+    if (list.length < 100) break;
+  }
+  return null;
+}
+function mergeList(a = [], b = []) {
+  const m = new Map();
+  for (const x of [...a, ...b]) { if (!x || !x.id) continue; const c = m.get(x.id); if (!c || (x.updatedAt || 0) > (c.updatedAt || 0)) m.set(x.id, x); }
+  return [...m.values()];
+}
+function merge(a, b) {
+  return {
+    settings: (b.settings.updatedAt || 0) > (a.settings.updatedAt || 0) ? b.settings : a.settings,
+    shifts: mergeList(a.shifts, b.shifts),
+    bills: mergeList(a.bills, b.bills)
+  };
+}
+async function doSync() {
+  if (!sync.token) return;
+  if (syncing) { again = true; return; }
+  syncing = true; syncState = 'busy'; setSyncUI();
+  try {
+    if (!sync.gistId) sync.gistId = await findGist();
+    let remote = null, remoteText = null;
+    if (sync.gistId) {
+      try {
+        const g = await gh('/gists/' + sync.gistId);
+        const f = g.files[GIST_FILE];
+        if (f) { remoteText = f.truncated ? await (await fetch(f.raw_url, { cache: 'no-store' })).text() : f.content; remote = normalize(JSON.parse(remoteText)); }
+      } catch (e) { if (e.code === 404) sync.gistId = null; else throw e; }
+    }
+    const merged = remote ? merge(data, remote) : data;
+    const out = JSON.stringify(merged);
+    if (!sync.gistId) {
+      const g = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: 'Paycheck Tracker data (kept in sync by the app)', public: false, files: { [GIST_FILE]: { content: out } } }) });
+      sync.gistId = g.id;
+    } else if (out !== remoteText) {
+      await gh('/gists/' + sync.gistId, { method: 'PATCH', body: JSON.stringify({ files: { [GIST_FILE]: { content: out } } }) });
+    }
+    data = merge(data, normalize(merged)); // keep any edits made while syncing
+    persist();
+    sync.last = Date.now(); saveSync();
+    syncState = ''; syncMsg = '';
+    if (!document.querySelector('dialog[open]') && !(tab === 'settings' && document.activeElement && document.activeElement.matches('input,select'))) render();
+  } catch (e) {
+    syncState = 'err'; syncMsg = e.message || 'Could not reach GitHub. You may be offline.';
+    if (e instanceof TypeError) syncMsg = 'Could not reach GitHub. You may be offline; changes are saved here and will sync later.';
+  } finally {
+    syncing = false; setSyncUI();
+    if (again) { again = false; queueSync(); }
+  }
+}
+async function connectSync() {
+  const v = ($('tokenIn').value || '').trim();
+  if (!v) { syncMsg = 'Paste your token first.'; setSyncUI(); return; }
+  sync = { token: v }; syncMsg = 'Connecting…'; setSyncUI();
+  try {
+    await gh('/gists?per_page=1');
+    saveSync(); render(); await doSync();
+    toast(syncState === 'err' ? 'Connected, but the first sync failed' : 'Sync is on');
+  } catch (e) { sync = {}; syncMsg = e.message; setSyncUI(); }
+}
+addEventListener('online', queueSync);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') queueSync(); });
+
+/* ---------- start ---------- */
+fromHash();
+render();
+setSyncUI();
+if (sync.token) doSync();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+})();

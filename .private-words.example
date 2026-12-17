@@ -1,0 +1,6 @@
+# Copy this file to .private-words (which git ignores) and list one word or phrase per line.
+# The pre-commit hook refuses any commit that adds one of them. Matching ignores case.
+# Examples:
+# My Employer Name
+# 18.75
+# my-windows-username

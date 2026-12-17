@@ -1,0 +1,13 @@
+# Never commit these: backups, archives, secrets, local notes
+.private-words
+paycheck-tracker-*.json
+*backup*.json
+*.tgz
+*.zip
+.env
+.env.*
+*.pem
+*.key
+node_modules/
+.DS_Store
+Thumbs.db

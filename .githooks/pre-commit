@@ -1,0 +1,38 @@
+#!/bin/sh
+# Stops a commit that would publish tokens, backups or personal details.
+# Turn on once per clone:  git config core.hooksPath .githooks
+fail=0
+files=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -z "$files" ] && exit 0
+
+# 1. Files that should never be committed
+for f in $files; do
+  case "$f" in
+    .env|.env.*|*.pem|*.key|*.tgz|*.zip|paycheck-tracker-*.json|*backup*.json|.private-words)
+      echo "pre-commit: '$f' should not be committed (backup, archive, secret or private file)."; fail=1;;
+  esac
+done
+
+added=$(git diff --cached -U0 --no-color | grep -E '^\+' | grep -vE '^\+\+\+ ')
+
+# 2. GitHub tokens and private keys
+if printf '%s\n' "$added" | grep -qE '(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY'; then
+  echo "pre-commit: the staged changes contain what looks like a GitHub token or private key."; fail=1
+fi
+
+# 3. Your own private words (employer, pay rate, name, paths...), listed in .private-words
+if [ -f .private-words ]; then
+  while IFS= read -r w || [ -n "$w" ]; do
+    w=$(printf '%s' "$w" | tr -d '\r')
+    case "$w" in ''|\#*) continue;; esac
+    if printf '%s\n' "$added" | grep -qiF -- "$w"; then
+      echo "pre-commit: the staged changes contain a private word from .private-words: '$w'"; fail=1
+    fi
+  done < .private-words
+fi
+
+if [ "$fail" -ne 0 ]; then
+  echo "Commit stopped. Take it out and commit again. (Only if you are sure: git commit --no-verify)"
+  exit 1
+fi
+exit 0
