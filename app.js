@@ -148,7 +148,7 @@ function touchSettings() { S().updatedAt = Date.now(); persist(); queueSync(); }
 /* ---------- shifts ---------- */
 // Pay uses the actual time once it's entered, and the scheduled time until then.
 const shiftHours = s => (hasActual(s) ? Math.max(0, +s.minutes || 0) : schedMin(s)) / 60;
-const needsActual = s => !hasActual(s) && s.date <= today();
+const needsActual = s => !hasActual(s) && s.date < today();
 const schedLabel = s => s.start && s.end ? `${fmtTime(s.start)}–${fmtTime(s.end)}` : '';
 const rateOf = s => (s.rate === undefined || s.rate === null || s.rate === '') ? (J() ? +J().rate || 0 : 0) : +s.rate;
 const shiftPay = s => shiftHours(s) * rateOf(s);
@@ -222,13 +222,15 @@ function billRow(b, withPaid) {
 }
 
 /* ---------- views ---------- */
+const TABS = ['home', 'schedule', 'jobs', 'bills', 'settings'];
 let tab = 'home', viewWeek = weekOf(new Date()), billFilter = 'all';
 
 function render() {
-  for (const t of ['home', 'schedule', 'bills', 'settings']) $('tab-' + t).hidden = t !== tab;
+  for (const t of TABS) $('tab-' + t).hidden = t !== tab;
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   if (tab === 'home') renderHome();
   else if (tab === 'schedule') renderSchedule();
+  else if (tab === 'jobs') renderJobs();
   else if (tab === 'bills') renderBills();
   else renderSettings();
 }
@@ -341,6 +343,61 @@ function taxTable() {
     <tr class="tot"><td>Total, ${(total / G * 100).toFixed(1)}% of pay</td><td>${money(total / m)}</td><td>${money(total)}</td></tr></tbody></table>
     <p class="note">An estimate for a single filer using 2026 rates and the standard deduction, based on your jobs' usual hours. Your real withholding depends on your W-4 and Oregon OR-W-4, and your refund or bill is settled when you file. Not tax advice.</p>`;
 }
+/* ---------- jobs tab: one title tab per job, then that job's page ---------- */
+function jobShifts(j) {
+  const only = jobs().length === 1;
+  return live(data.shifts).filter(s => s.jobId === j.id || (only && !jobs().some(x => x.id === s.jobId)));
+}
+function renderJobs() {
+  const js = jobs();
+  if (!js.length) {
+    $('tab-jobs').innerHTML = `<h2>Jobs</h2><p class="empty">No jobs yet. Add your first job to start tracking its schedule and pay.</p>
+      <div class="row-btns"><button type="button" class="btn" data-act="job-add">Add a job</button></div>`;
+    return;
+  }
+  const j = J(), all = jobShifts(j).sort(byTime), t = today();
+  const ws = weekOf(new Date()), wk = all.filter(s => s.date >= ymd(ws) && s.date <= ymd(addDays(ws, 6)));
+  const mStart = t.slice(0, 8) + '01', mEnd = ymd(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0));
+  const mo = all.filter(s => s.date >= mStart && s.date <= mEnd);
+  const worked = all.filter(hasActual), yr = worked.filter(s => s.date.slice(0, 4) === t.slice(0, 4));
+  const upcoming = all.filter(s => s.date >= t).slice(0, 7);
+  const recent = worked.filter(s => s.date <= t).slice(-8).reverse();
+  const missing = all.filter(needsActual).reverse();
+  const wh = sum(worked, shiftHours);
+  const row = (s, right) => `<li class="item" data-act="edit-shift" data-id="${esc(s.id)}" role="button" tabindex="0">
+      <div class="grow"><b>${fmtDate(s.date)}</b><small>${schedLabel(s) ? schedLabel(s) + ' · ' : ''}${right}</small></div>
+      <span class="amt inc">${money(shiftPay(s))}</span></li>`;
+  $('tab-jobs').innerHTML = `
+  <div class="jobtabs" role="tablist">${js.map(x => `<button type="button" role="tab" class="${x.id === j.id ? 'on' : ''}" data-act="job-view" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join('')}
+    <button type="button" class="addjob" data-act="job-add">+ Add job</button></div>
+  <div class="jobhead">
+    <h2>${esc(j.name)}</h2>
+    <p>${money(+j.rate || 0)} an hour · usual week ${fmtH(+j.weeklyHours || 0)} (${money((+j.rate || 0) * (+j.weeklyHours || 0))})</p>
+    <div class="row-btns">
+      <button type="button" class="btn" data-act="add-shift" data-date="${t}">Add shift</button>
+      <button type="button" class="btn ghost" data-act="job-fill">Fill this week</button>
+      <button type="button" class="btn ghost" data-act="job-edit">Edit job</button>
+    </div>
+  </div>
+  <div class="stats">
+    <div class="stat"><span>This week</span><b>${fmtH(sum(wk, shiftHours))}</b><small>${money(sum(wk, shiftPay))}</small></div>
+    <div class="stat"><span>This month</span><b>${fmtH(sum(mo, shiftHours))}</b><small>${money(sum(mo, shiftPay))}</small></div>
+    <div class="stat"><span>Total worked</span><b>${fmtH(wh)}</b><small>${money(sum(worked, shiftPay))} earned</small></div>
+  </div>
+  <div class="stats">
+    <div class="stat"><span>Shifts worked</span><b>${worked.length}</b><small>all time</small></div>
+    <div class="stat"><span>Average shift</span><b>${worked.length ? fmtH(wh / worked.length) : '–'}</b><small>actual time</small></div>
+    <div class="stat"><span>This year</span><b>${fmtH(sum(yr, shiftHours))}</b><small>${money(sum(yr, shiftPay))}${taxOn() ? `, ~${money(net(sum(yr, shiftPay)))} take-home` : ''}</small></div>
+  </div>
+  ${missing.length ? `<h2>Needs actual hours</h2><ul class="list">${missing.map(s => row(s, `<span class="due-soon">Add actual hours</span>`)).join('')}</ul>` : ''}
+  <h2>Schedule</h2>
+  ${upcoming.length ? `<ul class="list">${upcoming.map(s => row(s, hasActual(s) ? `${fmtH(shiftHours(s))} worked` : `${fmtH(shiftHours(s))} scheduled`)).join('')}</ul>`
+    : `<p class="empty">Nothing scheduled yet. Tap <b>Fill this week</b> or <b>Add shift</b>.</p>`}
+  <h2>Recently worked</h2>
+  ${recent.length ? `<ul class="list">${recent.map(s => row(s, `<b>${fmtH(shiftHours(s))} worked</b>`)).join('')}</ul>`
+    : '<p class="empty">No actual hours logged yet. After a shift, tap it and enter the hours you worked.</p>'}`;
+}
+
 function renderSettings() {
   const s = S(), j = J(), tpl = j ? j.template || [] : [];
   const tplHours = j ? sum(tpl, r => spanMin(r.start, r.end) / 60) : 0;
@@ -585,9 +642,12 @@ document.addEventListener('click', e => {
   else if (act === 'goto-schedule') { viewWeek = weekOf(new Date()); go('schedule'); fillWeek(); }
   else if (act === 'tpl-add' && J()) { J().template.push({ day: 5, start: '09:00', end: '17:00' }); touchSettings(); render(); }
   else if (act === 'tpl-del' && J()) { J().template.splice(+el.dataset.i, 1); touchSettings(); render(); }
+  else if (act === 'job-view') { S().activeJob = el.dataset.id; touchSettings(); render(); }
+  else if (act === 'job-edit') { go('settings'); setTimeout(() => { const f = $('setJob'); if (f) f.scrollIntoView({ block: 'center' }); }, 50); }
+  else if (act === 'job-fill') { viewWeek = weekOf(new Date()); fillWeek(); }
   else if (act === 'job-use') { S().activeJob = el.dataset.id; touchSettings(); render(); }
   else if (act === 'job-add') {
-    const j = newJob(jobs().length ? 'Second job' : 'My job'); S().jobs.push(j); S().activeJob = j.id; touchSettings(); render();
+    const j = newJob(jobs().length ? 'Second job' : 'My job'); S().jobs.push(j); S().activeJob = j.id; touchSettings(); toast('Job added. Type its name, rate and usual week below.'); go('settings');
     setTimeout(() => { const f = $('setJob'); if (f) { f.focus(); f.select(); f.scrollIntoView({ block: 'center' }); } }, 50);
   }
   else if (act === 'job-del' && J()) {
@@ -645,7 +705,7 @@ function importData(file) {
 
 /* ---------- routing ---------- */
 function go(t) { tab = t; if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t); render(); window.scrollTo(0, 0); }
-function fromHash() { const h = location.hash.slice(1); if (['home', 'schedule', 'bills', 'settings'].includes(h)) tab = h; }
+function fromHash() { const h = location.hash.slice(1); if (TABS.includes(h)) tab = h; }
 addEventListener('hashchange', () => { fromHash(); render(); });
 
 /* ---------- sync (private GitHub Gist) ---------- */

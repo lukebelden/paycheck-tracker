@@ -25,7 +25,9 @@ Track your work shifts, your pay, and your bills and subscriptions, on your phon
 2. Tap **Add a job**. Type the workplace, hourly rate and hours per week.
 3. Under **Usual week**, set the days and start/end times you're normally scheduled.
 
-Got a second job? Tap **Add a job** again. Switch between jobs on the **Schedule** tab. Delete a job from its edit section in Settings.
+Got a second job? Tap **Add a job** again (in Settings or on the **Jobs** tab). Delete a job from its edit section in Settings.
+
+**Jobs tab:** each job gets its own tab with its name. Open one to see that job's schedule, actual hours that still need entering, recent shifts, and totals: this week, this month, this year, total time worked, money earned and average shift length.
 
 ### 4. Your schedule and actual hours
 
@@ -78,6 +80,7 @@ It's an estimate for a single filer using the standard deduction, based on your 
 |---|---|
 | **Home** | This week's pay and hours, monthly pay, monthly bills, what's left over, your next shifts, bills due in the next 2 weeks |
 | **Schedule** | One week at a time, with the hours and pay you logged each day |
+| **Jobs** | A tab for each job: its schedule, total time worked, pay earned and more |
 | **Bills** | All bills and subscriptions by due date, monthly and yearly totals, spending by category |
 | **Settings** | Jobs, taxes (take-home estimate), first day of the week, sync, demo mode, backup and restore |
 
