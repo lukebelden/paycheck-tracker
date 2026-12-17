@@ -64,9 +64,48 @@ function normalize(d) {
     bills: Array.isArray(d && d.bills) ? d.bills : []
   };
 }
+/* Demo mode: made-up data kept under its own storage key. It never syncs and never touches real data. */
+const DEMO_KEY = 'pt-demo-v1', DEMO_FLAG = 'pt-demo-on';
+let demo = (() => { try { return localStorage.getItem(DEMO_FLAG) === '1'; } catch (e) { return false; } })();
+const dataKey = () => demo ? DEMO_KEY : KEY;
+function demoData() {
+  const t = new Date(), d = n => ymd(addDays(t, n)), now = Date.now();
+  const a = { id: 'demo-a', name: 'Burrito Barn', rate: 17.25, weeklyHours: 30, breakMin: 30,
+    template: [1, 3, 5].map(day => ({ day, start: '10:00', end: '20:30' })) };
+  const b = { id: 'demo-b', name: 'Weekend Delivery', rate: 15, weeklyHours: 8, breakMin: 0,
+    template: [6, 0].map(day => ({ day, start: '12:00', end: '16:00' })) };
+  const settings = { taxPct: 12, weekStart: 1, jobs: [a, b], activeJob: a.id, updatedAt: now };
+  const shifts = [];
+  const ws = (() => { const x = new Date(t.getFullYear(), t.getMonth(), t.getDate()); return addDays(x, -((x.getDay() + 6) % 7)); })();
+  for (let w = -2; w <= 1; w++) for (const job of [a, b]) for (const r of job.template) {
+    const date = ymd(addDays(ws, w * 7 + (r.day + 6) % 7));
+    shifts.push({ id: `demo-${job.id}-${date}`, jobId: job.id, date, start: r.start, end: r.end, breakMin: job.breakMin, rate: job.rate, note: '', updatedAt: now });
+  }
+  const bill = (name, amount, type, category, freq, next, autopay) => ({ id: 'demo-' + name.toLowerCase().replace(/\W+/g, '-'), name, amount, type, category, freq, next, day: parse(next).getDate(), autopay, note: '', updatedAt: now });
+  const bills = [
+    bill('Rent', 950, 'bill', 'Housing', 'monthly', d(9), false),
+    bill('Electric', 78.4, 'bill', 'Utilities', 'monthly', d(4), true),
+    bill('Phone', 45, 'bill', 'Phone & internet', 'monthly', d(-1), false),
+    bill('Car insurance', 118, 'bill', 'Insurance', 'monthly', d(16), true),
+    bill('Netflix', 15.49, 'subscription', 'Streaming', 'monthly', d(2), true),
+    bill('Spotify', 11.99, 'subscription', 'Music', 'monthly', d(11), true),
+    bill('Gym', 24.99, 'subscription', 'Fitness', 'monthly', d(20), true),
+    bill('Cloud storage', 29.99, 'subscription', 'Software', 'yearly', d(45), true)
+  ];
+  return { settings, shifts, bills };
+}
 function load() {
-  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return normalize(d); } catch (e) { }
-  return defaults();
+  try { const d = JSON.parse(localStorage.getItem(dataKey())); if (d) return normalize(d); } catch (e) { }
+  return demo ? demoData() : defaults();
+}
+function setDemo(on) {
+  demo = on;
+  try { if (on) localStorage.setItem(DEMO_FLAG, '1'); else localStorage.removeItem(DEMO_FLAG); } catch (e) { }
+  if (on) { data = demoData(); persist(); } else data = load();
+  viewWeek = weekOf(new Date());
+  $('demoBar').hidden = !demo; setSyncUI(); go('home');
+  if (!on && sync.token) doSync();
+  toast(on ? 'Demo mode: everything you see is made up' : 'Back to your own data');
 }
 let data = load();
 const S = () => data.settings;
@@ -75,7 +114,7 @@ const J = () => jobs().find(j => j.id === S().activeJob) || jobs()[0] || null;
 const jobName = id => (jobs().find(j => j.id === id) || {}).name || '';
 const jobPicker = () => jobs().length > 1 ? `<label class="pick">Job <select id="jobPick">${jobs().map(j => `<option value="${esc(j.id)}"${J() && J().id === j.id ? ' selected' : ''}>${esc(j.name)}</option>`).join('')}</select></label>` : '';
 const live = l => l.filter(x => !x.deleted);
-function persist() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { } }
+function persist() { try { localStorage.setItem(dataKey(), JSON.stringify(data)); } catch (e) { } }
 function commit() { persist(); render(); queueSync(); }
 function touchSettings() { S().updatedAt = Date.now(); persist(); queueSync(); }
 
@@ -270,6 +309,7 @@ function renderSettings() {
 
   <h2>Sync between phone and computer</h2>
   <div class="panel">
+    ${demo ? '<p class="note"><b>Sync is paused while demo mode is on.</b></p>' : ''}
     ${sync.token ? `
       <p>Connected. Your data is saved to a private GitHub Gist and stays in step on every device you connect.</p>
       <p class="status" id="syncStatus">${esc(syncStatusText())}</p>
@@ -282,6 +322,14 @@ function renderSettings() {
       <label>GitHub token <input id="tokenIn" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_..."></label>
       <div class="row-btns"><button type="button" class="btn" data-act="sync-on">Connect</button></div>
       <p class="status" id="syncStatus">${esc(syncMsg)}</p>`}
+  </div>
+
+  <h2>Demo mode</h2>
+  <div class="panel">
+    <p>${demo ? 'You are looking at made-up data. Changes here stay in the demo and never sync. Your real data is untouched.' : 'Try the app with made-up jobs, shifts and bills. Your real data is kept aside and nothing from the demo syncs.'}</p>
+    <div class="row-btns">${demo
+      ? '<button type="button" class="btn" data-act="demo-off">Exit demo</button><button type="button" class="btn ghost" data-act="demo-reset">Reset demo data</button>'
+      : '<button type="button" class="btn ghost" data-act="demo-on">Start demo mode</button>'}</div>
   </div>
 
   <h2>Backup</h2>
@@ -457,6 +505,10 @@ document.addEventListener('click', e => {
   else if (act === 'sync-now') doSync();
   else if (act === 'sync-off') { if (confirm('Disconnect sync on this device? Your data stays here and in the Gist.')) { sync = {}; saveSync(); syncMsg = ''; setSyncUI(); render(); } }
   else if (act === 'export') exportData();
+  else if (act === 'demo-on') setDemo(true);
+  else if (act === 'demo-off') setDemo(false);
+  else if (act === 'demo-reset') { data = demoData(); persist(); render(); toast('Demo data reset'); }
+  else if (act === 'reset' && demo) { data = demoData(); persist(); render(); toast('Demo data reset'); }
   else if (act === 'reset') { if (confirm('Erase all shifts, bills and settings on this device? If sync is on, other devices keep their copy.')) { data = defaults(); sync = {}; saveSync(); persist(); setSyncUI(); render(); } }
 });
 document.addEventListener('keydown', e => {
@@ -509,11 +561,12 @@ function syncStatusText() {
 }
 function setSyncUI() {
   const dot = $('syncDot'), txt = $('syncText');
+  if (demo) { dot.className = 'dot busy'; txt.textContent = 'Demo mode'; return; }
   dot.className = 'dot' + (!sync.token ? '' : syncState === 'busy' ? ' busy' : syncState === 'err' ? ' err' : ' ok');
   txt.textContent = !sync.token ? 'On this device' : syncState === 'busy' ? 'Syncing…' : syncState === 'err' ? 'Sync problem' : 'Synced';
   const st = $('syncStatus'); if (st) st.textContent = sync.token ? syncStatusText() : syncMsg;
 }
-function queueSync() { if (!sync.token) return; clearTimeout(syncTimer); syncTimer = setTimeout(doSync, 2500); }
+function queueSync() { if (!sync.token || demo) return; clearTimeout(syncTimer); syncTimer = setTimeout(doSync, 2500); }
 
 async function gh(path, opt = {}) {
   const r = await fetch('https://api.github.com' + path, {
@@ -547,7 +600,7 @@ function merge(a, b) {
   };
 }
 async function doSync() {
-  if (!sync.token) return;
+  if (!sync.token || demo) return;
   if (syncing) { again = true; return; }
   syncing = true; syncState = 'busy'; setSyncUI();
   try {
@@ -568,6 +621,7 @@ async function doSync() {
     } else if (out !== remoteText) {
       await gh('/gists/' + sync.gistId, { method: 'PATCH', body: JSON.stringify({ files: { [GIST_FILE]: { content: out } } }) });
     }
+    if (demo) return; // demo was switched on mid-sync: leave the demo data alone
     data = merge(data, normalize(merged)); // keep any edits made while syncing
     persist();
     sync.last = Date.now(); saveSync();
@@ -596,6 +650,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 /* ---------- start ---------- */
 fromHash();
+$('demoBar').hidden = !demo;
 render();
 setSyncUI();
 if (sync.token) doSync();

@@ -9,6 +9,7 @@ It runs entirely in the browser, so it can be hosted for free on GitHub Pages an
 - **Schedule**: a week view. Tap **+** to add a shift, tap a shift to edit it, or press **Fill week from template** to add your usual week in one go. Unpaid breaks are subtracted from paid hours.
 - **Bills**: subscriptions and bills with amount, frequency, next due date, category and autopay. **Paid** moves the due date to the next cycle. Shows monthly and yearly totals and a breakdown by category.
 - **Jobs**: each job is a template with its own hourly rate, usual hours per week, unpaid break and usual week of shifts. Add a second job, switch between them, or delete one; logged shifts keep their pay.
+- **Demo mode**: Settings → Demo mode fills the app with made-up jobs, shifts and bills so you can try it or show it to someone. Demo data is stored separately, never syncs, and your real data comes back when you press **Exit demo**.
 - **Settings**: jobs, optional tax estimate, first day of the week, sync, and backup/restore.
 
 On first use, add your job in Settings. A new job starts at 32 hours a week with a 30-minute unpaid break, and a usual week of Monday to Thursday, 9:00 to 5:30 (8 paid hours a day = 32 hours). Change any of it in Settings.
