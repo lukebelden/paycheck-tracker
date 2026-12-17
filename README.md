@@ -23,16 +23,20 @@ Track your work shifts, your pay, and your bills and subscriptions, on your phon
 
 1. Open the app and tap **Settings**.
 2. Tap **Add a job**. Type the workplace, hourly rate and hours per week.
-3. Under **Usual week**, set the days you normally work and how many hours and minutes each one is.
+3. Under **Usual week**, set the days and start/end times you're normally scheduled.
 
 Got a second job? Tap **Add a job** again. Switch between jobs on the **Schedule** tab. Delete a job from its edit section in Settings.
 
-### 4. Log your hours each day
+### 4. Your schedule and actual hours
 
-1. Tap **Schedule**.
-2. Tap **+** next to a day and enter the total **hours and minutes** you worked that day (for example 7 h 45 m). Pay is worked out for you.
-3. Or tap **Fill week** to add your usual week in one go, then fix any day that was different.
-4. Tap a day's entry to change or delete it.
+Each shift has two parts:
+
+- **Schedule**: the start and end time you're scheduled for (for example 9:00 am – 5:00 pm).
+- **Actual time worked**: the real hours and minutes you worked that day (for example 7 h 45 m). You add it after the shift.
+
+1. Tap **Schedule**, then **Fill week** to add your usual week, or tap **+** next to a day to add one shift.
+2. After you work, tap that shift and enter your **actual hours and minutes**. If it matched the schedule exactly, tap **Same as scheduled**.
+3. Pay uses your actual time once you've entered it and your scheduled time until then. Past shifts without actual hours are flagged, and Home reminds you about them.
 
 ### 5. Add your bills and subscriptions
 

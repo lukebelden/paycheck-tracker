@@ -143,3 +143,7 @@ table.tax th,table.tax td{text-align:right;padding:7px 4px;border-bottom:1px sol
 table.tax th:first-child,table.tax td:first-child{text-align:left}
 table.tax th{font-size:13px;color:var(--muted);font-weight:600}
 table.tax .tot td{font-weight:800;border-bottom:0}
+.shift.sched{border-left-style:dashed;border-left-color:var(--muted);background:var(--card)}
+.shift b{font-weight:600;color:var(--ink)}
+.shift .need{display:block;font-style:normal;font-size:12px;font-weight:600;color:light-dark(#9a6500,#ffcf5c);margin-top:2px}
+.need-box{margin-top:14px;border-left:4px solid var(--amber)}

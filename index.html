@@ -41,13 +41,20 @@
 
 <dialog id="shiftDlg">
   <form method="dialog" id="shiftForm">
-    <h2 id="shiftTitle">Add hours</h2>
+    <h2 id="shiftTitle">Add shift</h2>
     <label id="sJobRow">Job <select id="sJob"></select></label>
     <label>Date <input type="date" id="sDate" required></label>
+    <h3 class="sub">Schedule</h3>
     <div class="two">
-      <label>Hours worked <input type="number" id="sHrs" min="0" max="24" step="1" inputmode="numeric" required></label>
-      <label>Minutes <input type="number" id="sMin" min="0" max="59" step="1" inputmode="numeric"></label>
+      <label>Start <input type="time" id="sStart"></label>
+      <label>End <input type="time" id="sEnd"></label>
     </div>
+    <h3 class="sub">Actual time worked</h3>
+    <div class="two">
+      <label>Hours <input type="number" id="sHrs" min="0" max="24" step="1" inputmode="numeric" placeholder="–"></label>
+      <label>Minutes <input type="number" id="sMin" min="0" max="59" step="1" inputmode="numeric" placeholder="–"></label>
+    </div>
+    <button type="button" id="sCopy" class="btn ghost small" style="margin-top:8px">Same as scheduled</button>
     <label>Hourly rate ($) <input type="number" id="sRate" min="0" step="0.01" inputmode="decimal"></label>
     <label>Note <input type="text" id="sNote" placeholder="Optional"></label>
     <p class="calc" id="sCalc"></p>
