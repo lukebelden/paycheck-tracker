@@ -1,62 +1,106 @@
 # Paycheck Tracker
 
-A small web app for tracking work shifts, estimated pay, and recurring bills and subscriptions.
-It runs entirely in the browser, so it can be hosted for free on GitHub Pages and added to a phone's home screen.
+Track your work shifts, your pay, and your bills and subscriptions, on your phone and your computer.
 
-## What it does
+**Open the app:** https://lukebelden.github.io/paycheck-tracker/
 
-- **Home**: this week's scheduled pay and hours, estimated monthly pay, monthly bills, what's left over, next shifts, and bills due in the next two weeks.
-- **Schedule**: a week view. Tap **+** to add a shift, tap a shift to edit it, or press **Fill week from template** to add your usual week in one go. Unpaid breaks are subtracted from paid hours.
-- **Bills**: subscriptions and bills with amount, frequency, next due date, category and autopay. **Paid** moves the due date to the next cycle. Shows monthly and yearly totals and a breakdown by category.
-- **Jobs**: each job is a template with its own hourly rate, usual hours per week, unpaid break and usual week of shifts. Add a second job, switch between them, or delete one; logged shifts keep their pay.
-- **Demo mode**: Settings → Demo mode fills the app with made-up jobs, shifts and bills so you can try it or show it to someone. Demo data is stored separately, never syncs, and your real data comes back when you press **Exit demo**.
-- **Settings**: jobs, optional tax estimate, first day of the week, sync, and backup/restore.
+---
 
-On first use, add your job in Settings. A new job starts at 32 hours a week with a 30-minute unpaid break, and a usual week of Monday to Thursday, 9:00 to 5:30 (8 paid hours a day = 32 hours). Change any of it in Settings.
+## Quick start
 
-## Sync between phone and computer
+### 1. Turn on the website (one time)
 
-Data is stored in the browser on each device. To keep devices in step, the app saves a copy to a **secret GitHub Gist** on your account:
+1. In this repo, go to **Settings → Pages**.
+2. Under **Branch**, choose **`main`** and **`/ (root)`**, then press **Save**.
+3. Wait about a minute, then open https://lukebelden.github.io/paycheck-tracker/
 
-1. Create a token at <https://github.com/settings/tokens/new?scopes=gist&description=Paycheck%20Tracker> with only the **gist** scope.
-2. In the app, open **Settings → Sync**, paste the token and press **Connect**.
+### 2. Put it on your phone
+
+- **iPhone:** open the link in **Safari** → tap **Share** → **Add to Home Screen**.
+- **Android:** open the link in **Chrome** → tap **⋮** → **Add to Home screen** (or **Install app**).
+
+### 3. Add your job
+
+1. Open the app and tap **Settings**.
+2. Tap **Add a job**. Type the workplace, hourly rate, hours per week and unpaid break.
+3. Under **Usual week**, set the days and times you normally work.
+
+Got a second job? Tap **Add a job** again. Switch between jobs on the **Schedule** tab. Delete a job from its edit section in Settings.
+
+### 4. Add your shifts
+
+1. Tap **Schedule**.
+2. Tap **Fill week** to add your usual week in one go, or tap **+** next to a day to add one shift.
+3. Tap any shift to change or delete it. Unpaid breaks are taken out of your paid hours automatically.
+
+### 5. Add your bills and subscriptions
+
+1. Tap **Bills**.
+2. Tap a quick button (like **+ Netflix** or **+ Rent**), or **Add bill or subscription**.
+3. Enter the amount, how often it repeats and when it's next due.
+4. When you pay one, tap **Paid**. The due date moves to the next cycle.
+
+### 6. Sync your phone and computer (optional)
+
+Without sync, each device keeps its own copy. To keep them the same:
+
+1. [Create a GitHub token](https://github.com/settings/tokens/new?scopes=gist&description=Paycheck%20Tracker). Tick **only** the **gist** box, then press **Generate token** and copy it.
+2. In the app, go to **Settings → Sync**, paste the token and tap **Connect**.
 3. Do the same on your other device with the same token.
 
-Changes sync a few seconds after you make them and whenever you open the app. If two devices change the same item, the most recent change wins.
-The token is stored only in that browser's local storage. Anyone holding the token could read and edit your gists, so don't share it.
+Your data is saved in a **secret Gist** on your GitHub account, never in this repo. The token stays in that browser only. Don't share it.
 
-## Hosting on GitHub Pages
+### Try it with fake data
 
-In the repository on GitHub: **Settings → Pages → Build and deployment → Source: Deploy from a branch → Branch: `main` / `(root)` → Save**.
-After a minute the app is at `https://<your-username>.github.io/paycheck-tracker/`.
+**Settings → Demo mode → Start demo mode** fills the app with made-up jobs, shifts and bills. Demo data is kept separate and never syncs. Tap **Exit demo** to get your real data back.
 
-On iPhone, open that link in Safari, tap **Share → Add to Home Screen**. On Android, open it in Chrome and tap **Install app** (or menu → **Add to Home screen**).
+---
 
-## Keeping private info out of the repo
+## What each screen shows
 
-This repo is public. Your shifts, bills, settings and sync token live only in your browser and in your secret Gist, never in these files. Three safeguards stop personal details getting committed by accident:
+| Screen | What you see |
+|---|---|
+| **Home** | This week's pay and hours, monthly pay, monthly bills, what's left over, your next shifts, bills due in the next 2 weeks |
+| **Schedule** | One week at a time, with hours and pay for each shift |
+| **Bills** | All bills and subscriptions by due date, monthly and yearly totals, spending by category |
+| **Settings** | Jobs, tax estimate, first day of the week, sync, demo mode, backup and restore |
 
-1. **`.gitignore`** keeps backups (`paycheck-tracker-*.json`), archives, `.env` files and keys out of git.
-2. **A pre-commit hook** (`.githooks/pre-commit`) refuses any commit that adds a GitHub token, a private key, or a word from your own `.private-words` list. Turn it on once in each clone:
-   ```
-   git config core.hooksPath .githooks
-   ```
-   Then copy `.private-words.example` to `.private-words` and list your employer, pay rate, username and anything else you never want published. That file is ignored by git, so the list itself stays private.
-3. **A GitHub Actions check** (`.github/workflows/secret-check.yml`) scans every push for tokens, keys and backup files and fails loudly if it finds any.
+---
 
-Also turn on GitHub's own protection: repo **Settings → Advanced Security → Secret Protection → Push protection**.
+## Run it on your computer (for testing changes)
 
-## Run it locally
+**Easiest:** double-click **`start-local.cmd`** in this folder. It opens http://localhost:3000 and only your computer can see it. Press **Ctrl+C** in the black window to stop.
 
-Any static file server works, for example:
+**Or in a terminal:**
 
 ```
-npx serve .
+cd path\to\paycheck-tracker
+npx serve . -l tcp://localhost:3000
 ```
 
-or `python -m http.server 8000`, then open <http://localhost:8000>.
+> ⚠️ Always start the server **from this folder**. A new terminal opens in `C:\Windows\System32`, and running `npx serve` there shares your system files instead of the app.
+
+---
+
+## Keeping private info out of this repo
+
+This repo is **public**. Your shifts, bills, jobs and token are never stored in these files. Three safeguards stop anything personal getting committed by accident:
+
+1. **`.gitignore`** keeps backups, archives, `.env` files and keys out of git.
+2. **Pre-commit check** (`.githooks/pre-commit`) stops a commit that adds a GitHub token, a private key, or any word from your private list.
+   - Turn it on once per copy of the repo: `git config core.hooksPath .githooks`
+   - Copy `.private-words.example` to `.private-words` and list your employer, pay rate, username and so on. Git ignores that file, so the list stays private.
+3. **GitHub check** (`.github/workflows/secret-check.yml`) scans every push for tokens and keys.
+
+Also recommended: **Settings → Advanced Security → Push protection → Enable**.
+
+---
 
 ## Files
 
-- `index.html`, `style.css`, `app.js`: the app
-- `sw.js`, `manifest.webmanifest`, icons: home-screen install and offline support
+| File | What it is |
+|---|---|
+| `index.html`, `style.css`, `app.js` | The app |
+| `sw.js`, `manifest.webmanifest`, icons | Lets it install on your phone and work offline |
+| `start-local.cmd` | Runs it on your computer safely |
+| `.githooks/`, `.github/`, `.gitignore`, `.private-words.example` | Privacy safeguards |
