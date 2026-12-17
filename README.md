@@ -108,7 +108,10 @@ This repo is **public**. Your shifts, bills, jobs and token are never stored in 
    - Copy `.private-words.example` to `.private-words` and list your employer, pay rate, username and so on. Git ignores that file, so the list stays private.
 3. **GitHub check** (`.github/workflows/secret-check.yml`) scans every push for tokens and keys.
 
-Also recommended: **Settings → Advanced Security → Push protection → Enable**.
+4. **Content Security Policy** in `index.html`: the page only runs its own scripts and only talks to GitHub's API, so your data can't be sent anywhere else.
+5. **Dependabot** (`.github/dependabot.yml`) keeps the GitHub Actions up to date.
+
+See [SECURITY.md](SECURITY.md) for what to do if a token leaks.
 
 ---
 

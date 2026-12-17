@@ -1,0 +1,17 @@
+# Security
+
+## What this app stores
+
+- The app's code is public. **No personal data is kept in this repository.**
+- Shifts, bills, jobs and settings live in the browser on each device. If sync is turned on, they are also saved to a secret GitHub Gist on the owner's account.
+- The sync token is kept only in that browser's local storage and is sent only to `api.github.com`.
+- The page's Content Security Policy only allows the app's own scripts and connections to GitHub's API, so other sites can't receive your data.
+
+## Reporting a problem
+
+Please don't open a public issue for a security problem. Use **Security → Report a vulnerability** on this repo instead.
+
+## If a token leaks
+
+1. Delete it right away at <https://github.com/settings/tokens>.
+2. Create a new one with only the **gist** scope, and paste it into **Settings → Sync** on each device.
