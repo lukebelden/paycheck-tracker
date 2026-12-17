@@ -22,16 +22,17 @@ Track your work shifts, your pay, and your bills and subscriptions, on your phon
 ### 3. Add your job
 
 1. Open the app and tap **Settings**.
-2. Tap **Add a job**. Type the workplace, hourly rate, hours per week and unpaid break.
-3. Under **Usual week**, set the days and times you normally work.
+2. Tap **Add a job**. Type the workplace, hourly rate and hours per week.
+3. Under **Usual week**, set the days you normally work and how many hours and minutes each one is.
 
 Got a second job? Tap **Add a job** again. Switch between jobs on the **Schedule** tab. Delete a job from its edit section in Settings.
 
-### 4. Add your shifts
+### 4. Log your hours each day
 
 1. Tap **Schedule**.
-2. Tap **Fill week** to add your usual week in one go, or tap **+** next to a day to add one shift.
-3. Tap any shift to change or delete it. Unpaid breaks are taken out of your paid hours automatically.
+2. Tap **+** next to a day and enter the total **hours and minutes** you worked that day (for example 7 h 45 m). Pay is worked out for you.
+3. Or tap **Fill week** to add your usual week in one go, then fix any day that was different.
+4. Tap a day's entry to change or delete it.
 
 ### 5. Add your bills and subscriptions
 
@@ -72,7 +73,7 @@ It's an estimate for a single filer using the standard deduction, based on your 
 | Screen | What you see |
 |---|---|
 | **Home** | This week's pay and hours, monthly pay, monthly bills, what's left over, your next shifts, bills due in the next 2 weeks |
-| **Schedule** | One week at a time, with hours and pay for each shift |
+| **Schedule** | One week at a time, with the hours and pay you logged each day |
 | **Bills** | All bills and subscriptions by due date, monthly and yearly totals, spending by category |
 | **Settings** | Jobs, taxes (take-home estimate), first day of the week, sync, demo mode, backup and restore |
 

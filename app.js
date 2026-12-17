@@ -13,9 +13,8 @@ const today = () => ymd(new Date());
 const sum = (l, f) => l.reduce((t, x) => t + f(x), 0);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const fmtH = h => (Math.round(h * 100) / 100) + 'h';
+const fmtH = h => { const t = Math.round(h * 60), hh = Math.floor(t / 60), mm = t % 60; return mm ? `${hh}h ${mm}m` : `${hh}h`; };
 const fmtDate = (s, o = { weekday: 'short', month: 'short', day: 'numeric' }) => parse(s).toLocaleDateString('en-US', o);
-const fmtTime = t => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}${m ? ':' + pad(m) : ''}${h < 12 ? 'am' : 'pm'}`; };
 const mins = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 const daysUntil = s => Math.round((parse(s) - parse(today())) / 864e5);
 
@@ -50,11 +49,23 @@ function defaults() {
     bills: []
   };
 }
-// A job template: pay rate, usual hours, unpaid break and the usual week of shifts.
-// The default week is 4 shifts x (8.5h - 30 min unpaid break) = 32 paid hours.
+// A job template: pay rate, usual hours per week, and the hours worked on each usual day.
+// The default week is 4 days x 8h = 32 hours.
 function newJob(name) {
-  return { id: uid(), name: name || 'New job', rate: 0, weeklyHours: 32, breakMin: 30,
-    template: [1, 2, 3, 4].map(day => ({ day, start: '09:00', end: '17:30' })) };
+  return { id: uid(), name: name || 'New job', rate: 0, weeklyHours: 32,
+    template: [1, 2, 3, 4].map(day => ({ day, minutes: 480 })) };
+}
+// Older versions stored start/end times and an unpaid break. Turn those into worked minutes.
+function legacyMinutes(x, breakMin) {
+  if (x.minutes !== undefined && x.minutes !== null) return Math.max(0, +x.minutes || 0);
+  if (!x.start || !x.end) return 0;
+  let d = mins(x.end) - mins(x.start); if (d <= 0) d += 1440;
+  return Math.max(0, d - (+(x.breakMin ?? breakMin) || 0));
+}
+function cleanShift(x) {
+  if (!x || x.minutes !== undefined) return x;
+  const { start, end, breakMin, ...rest } = x;
+  return { ...rest, minutes: legacyMinutes(x, 0) };
 }
 function normalize(d) {
   const base = defaults(), st = { ...base.settings, ...(d && d.settings) };
@@ -64,10 +75,14 @@ function normalize(d) {
     st.activeJob = 'job-1';
   }
   for (const k of ['job', 'rate', 'weeklyHours', 'breakMin', 'template']) delete st[k];
+  st.jobs = st.jobs.map(j => {
+    const { breakMin, ...rest } = j;
+    return { ...rest, template: (j.template || []).map(r => ({ day: +r.day, minutes: legacyMinutes(r, breakMin) })) };
+  });
   if (!(d && d.settings && TAX_MODES[d.settings.taxMode])) st.taxMode = +st.taxPct ? 'flat' : 'none'; // older data had only a percentage
   return {
     settings: st,
-    shifts: Array.isArray(d && d.shifts) ? d.shifts : [],
+    shifts: Array.isArray(d && d.shifts) ? d.shifts.map(cleanShift) : [],
     bills: Array.isArray(d && d.bills) ? d.bills : []
   };
 }
@@ -77,16 +92,16 @@ let demo = (() => { try { return localStorage.getItem(DEMO_FLAG) === '1'; } catc
 const dataKey = () => demo ? DEMO_KEY : KEY;
 function demoData() {
   const t = new Date(), d = n => ymd(addDays(t, n)), now = Date.now();
-  const a = { id: 'demo-a', name: 'Burrito Barn', rate: 17.25, weeklyHours: 30, breakMin: 30,
-    template: [1, 3, 5].map(day => ({ day, start: '10:00', end: '20:30' })) };
-  const b = { id: 'demo-b', name: 'Weekend Delivery', rate: 15, weeklyHours: 8, breakMin: 0,
-    template: [6, 0].map(day => ({ day, start: '12:00', end: '16:00' })) };
+  const a = { id: 'demo-a', name: 'Burrito Barn', rate: 17.25, weeklyHours: 30,
+    template: [[1, 600], [3, 585], [5, 615]].map(([day, minutes]) => ({ day, minutes })) };
+  const b = { id: 'demo-b', name: 'Weekend Delivery', rate: 15, weeklyHours: 8,
+    template: [[6, 240], [0, 225]].map(([day, minutes]) => ({ day, minutes })) };
   const settings = { taxMode: 'or', taxPct: 0, weekStart: 1, jobs: [a, b], activeJob: a.id, updatedAt: now };
   const shifts = [];
   const ws = (() => { const x = new Date(t.getFullYear(), t.getMonth(), t.getDate()); return addDays(x, -((x.getDay() + 6) % 7)); })();
   for (let w = -2; w <= 1; w++) for (const job of [a, b]) for (const r of job.template) {
     const date = ymd(addDays(ws, w * 7 + (r.day + 6) % 7));
-    shifts.push({ id: `demo-${job.id}-${date}`, jobId: job.id, date, start: r.start, end: r.end, breakMin: job.breakMin, rate: job.rate, note: '', updatedAt: now });
+    shifts.push({ id: `demo-${job.id}-${date}`, jobId: job.id, date, minutes: r.minutes, rate: job.rate, note: '', updatedAt: now });
   }
   const bill = (name, amount, type, category, freq, next, autopay) => ({ id: 'demo-' + name.toLowerCase().replace(/\W+/g, '-'), name, amount, type, category, freq, next, day: parse(next).getDate(), autopay, note: '', updatedAt: now });
   const bills = [
@@ -126,7 +141,7 @@ function commit() { persist(); render(); queueSync(); }
 function touchSettings() { S().updatedAt = Date.now(); persist(); queueSync(); }
 
 /* ---------- shifts ---------- */
-function shiftHours(s) { let d = mins(s.end) - mins(s.start); if (d <= 0) d += 1440; return Math.max(0, (d - (+s.breakMin || 0)) / 60); }
+const shiftHours = s => legacyMinutes(s, 0) / 60;
 const rateOf = s => (s.rate === undefined || s.rate === null || s.rate === '') ? (J() ? +J().rate || 0 : 0) : +s.rate;
 const shiftPay = s => shiftHours(s) * rateOf(s);
 /* ---------- taxes (estimates, single filer, 2026 rates) ----------
@@ -162,7 +177,7 @@ const taxOn = () => taxRate() > 0;
 const taxNote = () => `${(taxRate() * 100).toFixed(1)}% ${S().taxMode === 'or' ? 'Oregon est.' : S().taxMode === 'fed' ? 'federal est.' : 'est.'}`;
 const net = g => g * (1 - taxRate());
 const weekOf = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); return addDays(x, -((x.getDay() - S().weekStart + 7) % 7)); };
-const byTime = (a, b) => (a.date + a.start).localeCompare(b.date + b.start);
+const byTime = (a, b) => a.date.localeCompare(b.date) || jobName(a.jobId).localeCompare(jobName(b.jobId));
 const shiftsBetween = (a, b) => live(data.shifts).filter(s => s.date >= a && s.date <= b).sort(byTime);
 
 /* ---------- bills ---------- */
@@ -242,7 +257,7 @@ function renderHome() {
 
   <h2>Next shifts</h2>
   ${next.length ? `<ul class="list">${next.map(s => `<li class="item" data-act="edit-shift" data-id="${esc(s.id)}" role="button" tabindex="0">
-      <div class="grow"><b>${fmtDate(s.date)}${jobs().length > 1 && jobName(s.jobId) ? ' · ' + esc(jobName(s.jobId)) : ''}</b><small>${fmtTime(s.start)} to ${fmtTime(s.end)} · ${fmtH(shiftHours(s))} paid</small></div>
+      <div class="grow"><b>${fmtDate(s.date)}${jobs().length > 1 && jobName(s.jobId) ? ' · ' + esc(jobName(s.jobId)) : ''}</b><small>${fmtH(shiftHours(s))} paid</small></div>
       <span class="amt inc">${money(shiftPay(s))}</span></li>`).join('')}</ul>`
     : `<p class="empty">No upcoming shifts. <button type="button" class="btn small" data-act="goto-schedule">Fill this week from your template</button></p>`}
 
@@ -263,9 +278,9 @@ function renderSchedule() {
     <button type="button" data-act="week" data-d="1" aria-label="Next week">›</button>
   </div>
   <div class="stats">
-    <div class="stat"><span>Paid hours</span><b>${fmtH(hrs)}</b><small>goal ${fmtH(sum(jobs(), j => +j.weeklyHours || 0))}</small></div>
+    <div class="stat"><span>Hours</span><b>${fmtH(hrs)}</b><small>goal ${fmtH(sum(jobs(), j => +j.weeklyHours || 0))}</small></div>
     <div class="stat"><span>Gross pay</span><b class="inc">${money(pay)}</b><small>${list.length} shift${list.length === 1 ? '' : 's'}</small></div>
-    <div class="stat"><span>${taxOn() ? 'Take-home' : 'Breaks'}</span><b>${taxOn() ? money(net(pay)) : fmtH(sum(list, s => (+s.breakMin || 0) / 60))}</b><small>${taxOn() ? taxNote() : 'unpaid'}</small></div>
+    <div class="stat"><span>${taxOn() ? 'Take-home' : 'Days worked'}</span><b>${taxOn() ? money(net(pay)) : new Set(list.map(s => s.date)).size}</b><small>${taxOn() ? taxNote() : 'this week'}</small></div>
   </div>
   <div class="row-btns">
     ${jobPicker()}
@@ -277,8 +292,8 @@ function renderSchedule() {
     return `<li class="${k === t ? 'today' : ''}">
       <div class="dname"><b>${DAYS[d.getDay()]}</b><span>${d.getDate()}</span></div>
       <div class="dsh">${ss.map(s => `<button type="button" class="shift" data-act="edit-shift" data-id="${esc(s.id)}">
-        <span>${fmtTime(s.start)}–${fmtTime(s.end)}</span><small>${jobs().length > 1 && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}${fmtH(shiftHours(s))} · ${money(shiftPay(s))}${s.note ? ' · ' + esc(s.note) : ''}</small></button>`).join('') || '<span class="off">Off</span>'}</div>
-      <button type="button" class="add" data-act="add-shift" data-date="${k}" aria-label="Add shift on ${DAYS_LONG[d.getDay()]}">+</button>
+        <span>${fmtH(shiftHours(s))}</span><small>${jobs().length > 1 && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}${money(shiftPay(s))}${s.note ? ' · ' + esc(s.note) : ''}</small></button>`).join('') || '<span class="off">Off</span>'}</div>
+      <button type="button" class="add" data-act="add-shift" data-date="${k}" aria-label="Add hours on ${DAYS_LONG[d.getDay()]}">+</button>
     </li>`;
   }).join('')}</ul>`;
 }
@@ -316,12 +331,12 @@ function taxTable() {
 }
 function renderSettings() {
   const s = S(), j = J(), tpl = j ? j.template || [] : [];
-  const tplHours = j ? sum(tpl, r => shiftHours({ ...r, breakMin: j.breakMin })) : 0;
+  const tplHours = j ? sum(tpl, r => (+r.minutes || 0) / 60) : 0;
   $('tab-settings').innerHTML = `
   <h2>Jobs</h2>
   ${jobs().length ? `<ul class="list">${jobs().map(x => `<li class="item" data-act="job-use" data-id="${esc(x.id)}" role="button" tabindex="0">
       <div class="grow"><b>${esc(x.name)}${j && x.id === j.id ? '<span class="badge">Selected</span>' : ''}</b>
-      <small>${money(+x.rate || 0)}/h · ${fmtH(+x.weeklyHours || 0)} a week · ${esc(x.breakMin)} min unpaid break</small></div>
+      <small>${money(+x.rate || 0)}/h · ${fmtH(+x.weeklyHours || 0)} a week</small></div>
       <span class="amt inc">${money((+x.rate || 0) * (+x.weeklyHours || 0))}<small>/week</small></span></li>`).join('')}</ul>`
     : '<p class="empty">No jobs yet. Add one to start tracking shifts and pay.</p>'}
   <div class="row-btns"><button type="button" class="btn" data-act="job-add">Add a job</button></div>
@@ -333,14 +348,13 @@ function renderSettings() {
       <label>Hourly rate ($) <input id="setRate" type="number" step="0.01" min="0" inputmode="decimal" value="${esc(j.rate)}"></label>
       <label>Hours per week <input id="setHours" type="number" step="0.5" min="0" inputmode="decimal" value="${esc(j.weeklyHours)}"></label>
     </div>
-    <label>Unpaid break per shift (min) <input id="setBreak" type="number" step="5" min="0" inputmode="numeric" value="${esc(j.breakMin)}"></label>
     <p class="note">A new rate applies to new shifts. Shifts you already added keep the rate they were saved with.</p>
     <h3 class="sub">Usual week</h3>
-    <p class="note">"Fill week" adds these shifts for ${esc(j.name)}: ${fmtH(tplHours)} of paid time, after the ${esc(j.breakMin)}-minute unpaid break on each shift.</p>
+    <p class="note">"Fill week" adds these days for ${esc(j.name)}: ${fmtH(tplHours)} a week in total.</p>
     <div id="tplRows">${tpl.map((r, i) => `<div class="trow">
       <label>Day <select data-tpl="${i}" data-k="day">${DAYS.map((d, k) => `<option value="${k}"${+r.day === k ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
-      <label>Start <input type="time" data-tpl="${i}" data-k="start" value="${esc(r.start)}"></label>
-      <label>End <input type="time" data-tpl="${i}" data-k="end" value="${esc(r.end)}"></label>
+      <label>Hours <input type="number" min="0" max="24" step="1" inputmode="numeric" data-tpl="${i}" data-k="h" value="${Math.floor((+r.minutes || 0) / 60)}"></label>
+      <label>Minutes <input type="number" min="0" max="59" step="1" inputmode="numeric" data-tpl="${i}" data-k="m" value="${(+r.minutes || 0) % 60}"></label>
       <button type="button" data-act="tpl-del" data-i="${i}" aria-label="Remove">×</button></div>`).join('')}</div>
     <div class="row-btns"><button type="button" class="btn ghost small" data-act="tpl-add">Add a day</button>
       <button type="button" class="btn danger" data-act="job-del">Delete this job</button></div>
@@ -406,29 +420,27 @@ function openShift(id, date) {
   $('sJob').value = job ? job.id : '';
   $('sJobRow').hidden = jobs().length < 2 && !(s && s.jobId && !job);
   const tplDay = date && job ? (job.template || []).find(r => +r.day === parse(date).getDay()) : null;
-  $('shiftTitle').textContent = s ? 'Edit shift' : 'Add shift';
+  $('shiftTitle').textContent = s ? 'Edit hours' : 'Add hours';
   $('sDate').value = s ? s.date : (date || today());
-  $('sStart').value = s ? s.start : (tplDay ? tplDay.start : '09:00');
-  $('sEnd').value = s ? s.end : (tplDay ? tplDay.end : '17:30');
-  $('sBreak').value = s ? (s.breakMin ?? 0) : (job ? job.breakMin : 30);
+  const m0 = s ? legacyMinutes(s, 0) : (tplDay ? +tplDay.minutes || 0 : 480);
+  $('sHrs').value = Math.floor(m0 / 60); $('sMin').value = m0 % 60;
   $('sRate').value = s ? rateOf(s) : (job ? job.rate : 0);
   $('sNote').value = s ? (s.note || '') : '';
   $('sDelete').hidden = !s;
   shiftCalc();
   $('shiftDlg').showModal();
 }
+const dlgMinutes = () => Math.max(0, Math.round((+$('sHrs').value || 0) * 60 + (+$('sMin').value || 0)));
 function shiftCalc() {
-  const st = $('sStart').value, en = $('sEnd').value;
-  if (!st || !en) { $('sCalc').textContent = ''; return; }
-  const s = { start: st, end: en, breakMin: +$('sBreak').value || 0, rate: +$('sRate').value || 0 };
-  $('sCalc').textContent = `${fmtH(shiftHours(s))} paid · ${money(shiftPay(s))}`;
+  const s = { minutes: dlgMinutes(), rate: +$('sRate').value || 0 };
+  $('sCalc').textContent = `${fmtH(shiftHours(s))} · ${money(shiftPay(s))}`;
 }
 $('shiftDlg').addEventListener('close', () => {
   const v = $('shiftDlg').returnValue; $('shiftDlg').returnValue = '';
   if (v === 'save') {
     const rec = {
-      id: editShiftId || uid(), jobId: $('sJob').value || null, date: $('sDate').value, start: $('sStart').value, end: $('sEnd').value,
-      breakMin: +$('sBreak').value || 0, rate: +$('sRate').value || 0, note: $('sNote').value.trim(), updatedAt: Date.now()
+      id: editShiftId || uid(), jobId: $('sJob').value || null, date: $('sDate').value, minutes: dlgMinutes(),
+      rate: +$('sRate').value || 0, note: $('sNote').value.trim(), updatedAt: Date.now()
     };
     const i = data.shifts.findIndex(x => x.id === rec.id);
     if (i >= 0) data.shifts[i] = rec; else data.shifts.push(rec);
@@ -481,10 +493,10 @@ $('billDlg').addEventListener('close', () => {
 });
 $('bFreq').innerHTML = Object.entries(FREQ).map(([k, f]) => `<option value="${k}">${f.label}</option>`).join('');
 $('bCat').innerHTML = CATS.map(c => `<option>${esc(c)}</option>`).join('');
-for (const id of ['sStart', 'sEnd', 'sBreak', 'sRate']) $(id).addEventListener('input', shiftCalc);
+for (const id of ['sHrs', 'sMin', 'sRate']) $(id).addEventListener('input', shiftCalc);
 $('sJob').addEventListener('change', () => { // new shift: take the chosen job's rate and break
   const job = jobs().find(x => x.id === $('sJob').value);
-  if (job && !editShiftId) { $('sRate').value = job.rate; $('sBreak').value = job.breakMin; shiftCalc(); }
+  if (job && !editShiftId) { $('sRate').value = job.rate; shiftCalc(); }
 });
 
 /* ---------- toast ---------- */
@@ -506,7 +518,7 @@ function fillWeek() {
   for (const r of tpl) {
     const date = ymd(addDays(ws, (+r.day - S().weekStart + 7) % 7));
     if (live(data.shifts).some(s => s.date === date && (s.jobId || job.id) === job.id)) continue;
-    const rec = { id: uid(), jobId: job.id, date, start: r.start, end: r.end, breakMin: +job.breakMin || 0, rate: +job.rate || 0, note: '', updatedAt: Date.now() };
+    const rec = { id: uid(), jobId: job.id, date, minutes: +r.minutes || 0, rate: +job.rate || 0, note: '', updatedAt: Date.now() };
     data.shifts.push(rec); added.push(rec); n++;
   }
   commit();
@@ -539,7 +551,7 @@ document.addEventListener('click', e => {
   else if (act === 'week') { const d = +el.dataset.d; viewWeek = d ? addDays(viewWeek, 7 * d) : weekOf(new Date()); render(); }
   else if (act === 'fill') fillWeek();
   else if (act === 'goto-schedule') { viewWeek = weekOf(new Date()); go('schedule'); fillWeek(); }
-  else if (act === 'tpl-add' && J()) { J().template.push({ day: 5, start: '09:00', end: '17:30' }); touchSettings(); render(); }
+  else if (act === 'tpl-add' && J()) { J().template.push({ day: 5, minutes: 480 }); touchSettings(); render(); }
   else if (act === 'tpl-del' && J()) { J().template.splice(+el.dataset.i, 1); touchSettings(); render(); }
   else if (act === 'job-use') { S().activeJob = el.dataset.id; touchSettings(); render(); }
   else if (act === 'job-add') {
@@ -571,7 +583,7 @@ $('syncBtn').addEventListener('click', () => { if (sync.token) doSync(); else go
 // settings fields save on change without re-rendering mid-typing
 document.addEventListener('change', e => {
   const t = e.target, s = S();
-  const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0], setBreak: ['breakMin', v => +v || 0] };
+  const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0] };
   if (t.id === 'setTaxMode') { s.taxMode = t.value; touchSettings(); render(); return; }
   const map = { setTax: ['taxPct', v => Math.min(60, Math.max(0, +v || 0))], setWeek: ['weekStart', v => +v] };
   if (t.id === 'jobPick') { s.activeJob = t.value; touchSettings(); render(); }
@@ -581,7 +593,10 @@ document.addEventListener('change', e => {
     if (k === 'weekStart') viewWeek = weekOf(new Date());
     touchSettings();
   } else if (t.dataset.tpl !== undefined && J()) {
-    const r = J().template[+t.dataset.tpl]; r[t.dataset.k] = t.dataset.k === 'day' ? +t.value : t.value;
+    const r = J().template[+t.dataset.tpl], k = t.dataset.k, v = Math.max(0, Math.round(+t.value || 0)), cur = +r.minutes || 0;
+    if (k === 'day') r.day = +t.value;
+    else if (k === 'h') r.minutes = Math.min(24, v) * 60 + cur % 60;
+    else r.minutes = Math.floor(cur / 60) * 60 + Math.min(59, v);
     touchSettings(); render();
   } else if (t.id === 'importIn' && t.files[0]) importData(t.files[0]);
 });
