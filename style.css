@@ -138,3 +138,8 @@ h3.sub{font-size:17px;font-weight:800;margin:22px 0 0}
 .amt small{display:block;text-align:right;font-weight:400}
 .demobar{position:sticky;top:calc(60px + env(safe-area-inset-top));z-index:4;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 16px;background:var(--amber);color:#0e1116;font-weight:600;font-size:14px}
 .demobar button{border:0;background:#0e1116;color:#fff;border-radius:99px;min-height:34px;padding:0 14px;font-weight:600;cursor:pointer}
+table.tax{width:100%;border-collapse:collapse;font-size:15px;margin-top:8px}
+table.tax th,table.tax td{text-align:right;padding:7px 4px;border-bottom:1px solid var(--line)}
+table.tax th:first-child,table.tax td:first-child{text-align:left}
+table.tax th{font-size:13px;color:var(--muted);font-weight:600}
+table.tax .tot td{font-weight:800;border-bottom:0}

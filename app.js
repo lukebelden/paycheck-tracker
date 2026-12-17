@@ -28,6 +28,12 @@ const FREQ = {
   quarterly: { label: 'Every 3 months', m: 1 / 3 },
   yearly: { label: 'Yearly', m: 1 / 12 }
 };
+const TAX_MODES = {
+  none: 'Show pay before taxes',
+  or: 'Estimate for Oregon (2026)',
+  fed: 'Federal only (state with no income tax)',
+  flat: 'Use my own percentage'
+};
 const CATS = ['Housing', 'Utilities', 'Phone & internet', 'Transportation', 'Insurance', 'Streaming', 'Music', 'Gaming', 'Software', 'Fitness', 'Food', 'Loans & credit', 'Other'];
 const QUICK = [
   ['Rent', 'bill', 'Housing', 'monthly'], ['Electric', 'bill', 'Utilities', 'monthly'], ['Phone', 'bill', 'Phone & internet', 'monthly'],
@@ -39,7 +45,7 @@ const QUICK = [
 /* ---------- data ---------- */
 function defaults() {
   return {
-    settings: { taxPct: 0, weekStart: 1, jobs: [], activeJob: null, updatedAt: 0 },
+    settings: { taxMode: 'none', taxPct: 0, weekStart: 1, jobs: [], activeJob: null, updatedAt: 0 },
     shifts: [],
     bills: []
   };
@@ -58,6 +64,7 @@ function normalize(d) {
     st.activeJob = 'job-1';
   }
   for (const k of ['job', 'rate', 'weeklyHours', 'breakMin', 'template']) delete st[k];
+  if (!(d && d.settings && TAX_MODES[d.settings.taxMode])) st.taxMode = +st.taxPct ? 'flat' : 'none'; // older data had only a percentage
   return {
     settings: st,
     shifts: Array.isArray(d && d.shifts) ? d.shifts : [],
@@ -74,7 +81,7 @@ function demoData() {
     template: [1, 3, 5].map(day => ({ day, start: '10:00', end: '20:30' })) };
   const b = { id: 'demo-b', name: 'Weekend Delivery', rate: 15, weeklyHours: 8, breakMin: 0,
     template: [6, 0].map(day => ({ day, start: '12:00', end: '16:00' })) };
-  const settings = { taxPct: 12, weekStart: 1, jobs: [a, b], activeJob: a.id, updatedAt: now };
+  const settings = { taxMode: 'or', taxPct: 0, weekStart: 1, jobs: [a, b], activeJob: a.id, updatedAt: now };
   const shifts = [];
   const ws = (() => { const x = new Date(t.getFullYear(), t.getMonth(), t.getDate()); return addDays(x, -((x.getDay() + 6) % 7)); })();
   for (let w = -2; w <= 1; w++) for (const job of [a, b]) for (const r of job.template) {
@@ -122,7 +129,38 @@ function touchSettings() { S().updatedAt = Date.now(); persist(); queueSync(); }
 function shiftHours(s) { let d = mins(s.end) - mins(s.start); if (d <= 0) d += 1440; return Math.max(0, (d - (+s.breakMin || 0)) / 60); }
 const rateOf = s => (s.rate === undefined || s.rate === null || s.rate === '') ? (J() ? +J().rate || 0 : 0) : +s.rate;
 const shiftPay = s => shiftHours(s) * rateOf(s);
-const net = g => g * (1 - (+S().taxPct || 0) / 100);
+/* ---------- taxes (estimates, single filer, 2026 rates) ----------
+   Sources: IRS 2026 inflation adjustments; SSA 2026 wage base; Oregon DOR 2026 withholding
+   formula (OR-W-4 / Pub 150-206-436); Oregon Employment Dept (Paid Leave Oregon). */
+const FED = { std: 16100, br: [[0, .10], [12400, .12], [50400, .22], [105700, .24], [201775, .32], [256225, .35], [640600, .37]] };
+const SS_BASE = 184500;
+const ORE = { std: 2910, credit: 263, creditMaxAgi: 100000, br: [[0, .0475], [4550, .0675], [11400, .0875], [125000, .099]], transit: .001, paidLeave: .006 };
+function bracketTax(x, br) {
+  let t = 0;
+  for (let i = 0; i < br.length; i++) { const lo = br[i][0], hi = i + 1 < br.length ? br[i + 1][0] : Infinity; if (x > lo) t += (Math.min(x, hi) - lo) * br[i][1]; }
+  return t;
+}
+const annualGross = () => sum(jobs(), j => (+j.weeklyHours || 0) * (+j.rate || 0)) * 52;
+function taxLines(G) { // yearly amounts for yearly gross G
+  const fed = bracketTax(Math.max(0, G - FED.std), FED.br);
+  const lines = [['Federal income tax', fed], ['Social Security (6.2%)', Math.min(G, SS_BASE) * .062], ['Medicare (1.45%)', G * .0145 + Math.max(0, G - 200000) * .009]];
+  if (S().taxMode === 'or') {
+    const lim = G < 125000 ? 8750 : G >= 145000 ? 0 : 8750 * (145000 - G) / 20000; // federal tax subtraction
+    const orTax = Math.max(0, bracketTax(Math.max(0, G - Math.min(fed, lim) - ORE.std), ORE.br) - (G <= ORE.creditMaxAgi ? ORE.credit : 0));
+    lines.push(['Oregon income tax', orTax], ['Oregon transit tax (0.1%)', G * ORE.transit], ['Paid Leave Oregon (0.6%)', Math.min(G, SS_BASE) * ORE.paidLeave]);
+  }
+  return lines;
+}
+function taxRate() {
+  const m = S().taxMode;
+  if (m === 'flat') return Math.min(60, +S().taxPct || 0) / 100;
+  if (m !== 'or' && m !== 'fed') return 0;
+  const G = annualGross();
+  return G > 0 ? sum(taxLines(G), l => l[1]) / G : 0;
+}
+const taxOn = () => taxRate() > 0;
+const taxNote = () => `${(taxRate() * 100).toFixed(1)}% ${S().taxMode === 'or' ? 'Oregon est.' : S().taxMode === 'fed' ? 'federal est.' : 'est.'}`;
+const net = g => g * (1 - taxRate());
 const weekOf = d => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); return addDays(x, -((x.getDay() - S().weekStart + 7) % 7)); };
 const byTime = (a, b) => (a.date + a.start).localeCompare(b.date + b.start);
 const shiftsBetween = (a, b) => live(data.shifts).filter(s => s.date >= a && s.date <= b).sort(byTime);
@@ -190,11 +228,11 @@ function renderHome() {
   <div class="hero">
     <p class="lbl">This week${jobs().length > 1 ? ', all jobs' : J() ? ' at ' + esc(J().name) : ''}</p>
     <p class="big">${money(pay)}</p>
-    <p>${fmtH(hrs)} scheduled of ${fmtH(goalH)} · full week is ${money(estWeek)}${S().taxPct ? ` · about ${money(net(pay))} after tax` : ''}</p>
+    <p>${fmtH(hrs)} scheduled of ${fmtH(goalH)} · full week is ${money(estWeek)}${taxOn() ? ` · about ${money(net(pay))} take-home` : ''}</p>
     <div class="meter" aria-label="Hours scheduled"><span style="width:${goalH ? Math.min(100, hrs / goalH * 100) : 0}%"></span></div>
   </div>
   <div class="stats">
-    <div class="stat"><span>Monthly pay</span><b class="inc">${money(estMonth)}</b><small>${goalH}h/week${jobs().length > 1 ? `, ${jobs().length} jobs` : ''}${S().taxPct ? `, after ${S().taxPct}% tax` : ', before tax'}</small></div>
+    <div class="stat"><span>Monthly pay</span><b class="inc">${money(estMonth)}</b><small>${goalH}h/week${jobs().length > 1 ? `, ${jobs().length} jobs` : ''}${taxOn() ? `, take-home (${taxNote()})` : ', before tax'}</small></div>
     <div class="stat"><span>Monthly bills</span><b class="out">${money(billsMo)}</b><small>${bills.length} recurring</small></div>
     <div class="stat"><span>Left over</span><b class="${left < 0 ? 'out' : ''}">${money(left)}</b><small>per month</small></div>
   </div>
@@ -227,7 +265,7 @@ function renderSchedule() {
   <div class="stats">
     <div class="stat"><span>Paid hours</span><b>${fmtH(hrs)}</b><small>goal ${fmtH(sum(jobs(), j => +j.weeklyHours || 0))}</small></div>
     <div class="stat"><span>Gross pay</span><b class="inc">${money(pay)}</b><small>${list.length} shift${list.length === 1 ? '' : 's'}</small></div>
-    <div class="stat"><span>${S().taxPct ? 'After tax' : 'Breaks'}</span><b>${S().taxPct ? money(net(pay)) : fmtH(sum(list, s => (+s.breakMin || 0) / 60))}</b><small>${S().taxPct ? `${S().taxPct}% est.` : 'unpaid'}</small></div>
+    <div class="stat"><span>${taxOn() ? 'Take-home' : 'Breaks'}</span><b>${taxOn() ? money(net(pay)) : fmtH(sum(list, s => (+s.breakMin || 0) / 60))}</b><small>${taxOn() ? taxNote() : 'unpaid'}</small></div>
   </div>
   <div class="row-btns">
     ${jobPicker()}
@@ -266,6 +304,16 @@ function renderBills() {
   ${catList.length ? `<h2>Where it goes each month</h2><div class="cats">${catList.map(([c, v]) => `<div class="cat"><span>${esc(c)}</span><div class="track"><span style="width:${v / top * 100}%"></span></div><b>${money(v)}</b></div>`).join('')}</div>` : ''}`;
 }
 
+function taxTable() {
+  const G = annualGross();
+  if (G <= 0) return '<p class="note">Add a job with an hourly rate and hours per week to see your tax estimate.</p>';
+  const lines = taxLines(G), total = sum(lines, l => l[1]), m = 12;
+  return `<p>On about ${money(G / m)} a month before tax (${money(G)} a year), you'd take home about <b class="inc">${money((G - total) / m)}</b> a month.</p>
+    <table class="tax"><thead><tr><th>Tax</th><th>Per month</th><th>Per year</th></tr></thead><tbody>
+    ${lines.map(([n, v]) => `<tr><td>${n}</td><td>${money(v / m)}</td><td>${money(v)}</td></tr>`).join('')}
+    <tr class="tot"><td>Total, ${(total / G * 100).toFixed(1)}% of pay</td><td>${money(total / m)}</td><td>${money(total)}</td></tr></tbody></table>
+    <p class="note">An estimate for a single filer using 2026 rates and the standard deduction, based on your jobs' usual hours. Your real withholding depends on your W-4 and Oregon OR-W-4, and your refund or bill is settled when you file. Not tax advice.</p>`;
+}
 function renderSettings() {
   const s = S(), j = J(), tpl = j ? j.template || [] : [];
   const tplHours = j ? sum(tpl, r => shiftHours({ ...r, breakMin: j.breakMin })) : 0;
@@ -298,13 +346,17 @@ function renderSettings() {
       <button type="button" class="btn danger" data-act="job-del">Delete this job</button></div>
   </div>` : ''}
 
-  <h2>Pay and calendar</h2>
+  <h2>Taxes</h2>
   <div class="panel">
-    <div class="two">
-      <label>Tax estimate (%) <input id="setTax" type="number" step="0.5" min="0" max="60" inputmode="decimal" value="${esc(s.taxPct)}"></label>
-      <label>Week starts on <select id="setWeek">${DAYS_LONG.map((d, i) => `<option value="${i}"${+s.weekStart === i ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
-    </div>
-    <p class="note">Leave tax at 0 to see gross pay.</p>
+    <label>How to handle taxes <select id="setTaxMode">${Object.entries(TAX_MODES).map(([k, l]) => `<option value="${k}"${s.taxMode === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    ${s.taxMode === 'flat' ? `<label>Percent taken out of each paycheck <input id="setTax" type="number" step="0.5" min="0" max="60" inputmode="decimal" value="${esc(s.taxPct)}"></label>
+      <p class="note">Tip: divide the total taxes on a recent pay stub by its gross pay.</p>` : ''}
+    ${s.taxMode === 'or' || s.taxMode === 'fed' ? taxTable() : ''}
+  </div>
+
+  <h2>Calendar</h2>
+  <div class="panel">
+    <label>Week starts on <select id="setWeek">${DAYS_LONG.map((d, i) => `<option value="${i}"${+s.weekStart === i ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
   </div>
 
   <h2>Sync between phone and computer</h2>
@@ -520,6 +572,7 @@ $('syncBtn').addEventListener('click', () => { if (sync.token) doSync(); else go
 document.addEventListener('change', e => {
   const t = e.target, s = S();
   const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0], setBreak: ['breakMin', v => +v || 0] };
+  if (t.id === 'setTaxMode') { s.taxMode = t.value; touchSettings(); render(); return; }
   const map = { setTax: ['taxPct', v => Math.min(60, Math.max(0, +v || 0))], setWeek: ['weekStart', v => +v] };
   if (t.id === 'jobPick') { s.activeJob = t.value; touchSettings(); render(); }
   else if (jobMap[t.id] && J()) { const [k, f] = jobMap[t.id]; J()[k] = f(t.value); touchSettings(); render(); }

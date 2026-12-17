@@ -50,6 +50,17 @@ Without sync, each device keeps its own copy. To keep them the same:
 
 Your data is saved in a **secret Gist** on your GitHub account, never in this repo. The token stays in that browser only. Don't share it.
 
+### Estimate your take-home pay (optional)
+
+**Settings → Taxes → How to handle taxes**, then pick one:
+
+- **Estimate for Oregon (2026)**: federal income tax, Social Security, Medicare, Oregon income tax, the Oregon statewide transit tax (0.1%) and Paid Leave Oregon (0.6%). You get a monthly and yearly breakdown.
+- **Federal only**: for states with no income tax.
+- **Use my own percentage**: copy it from a pay stub (total taxes ÷ gross pay).
+- **Show pay before taxes**: no taxes taken out.
+
+It's an estimate for a single filer using the standard deduction, based on your jobs' usual hours. It's not tax advice. Your real paycheck depends on your W-4 and OR-W-4.
+
 ### Try it with fake data
 
 **Settings → Demo mode → Start demo mode** fills the app with made-up jobs, shifts and bills. Demo data is kept separate and never syncs. Tap **Exit demo** to get your real data back.
@@ -63,7 +74,7 @@ Your data is saved in a **secret Gist** on your GitHub account, never in this re
 | **Home** | This week's pay and hours, monthly pay, monthly bills, what's left over, your next shifts, bills due in the next 2 weeks |
 | **Schedule** | One week at a time, with hours and pay for each shift |
 | **Bills** | All bills and subscriptions by due date, monthly and yearly totals, spending by category |
-| **Settings** | Jobs, tax estimate, first day of the week, sync, demo mode, backup and restore |
+| **Settings** | Jobs, taxes (take-home estimate), first day of the week, sync, demo mode, backup and restore |
 
 ---
 
