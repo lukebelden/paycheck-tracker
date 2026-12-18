@@ -40,6 +40,10 @@ Each shift has two parts:
 
 1. Tap **Schedule**, then **Fill week** to add your usual week, or tap **+** next to a day to add one shift.
 2. After you work, tap that shift and enter your **actual time**, either as decimal hours like your timecard (7.70) or as hours and minutes (7 h 42 m). Totals show both, for example 7h 42m (7.70). If it matched the schedule exactly, tap **Same as scheduled**.
+- **Overnight shifts:** enter the times as they are, for example 10:00 PM to 6:30 AM. The shift stays on the day it starts and shows "(next day)". If a shift comes out longer than 16 hours, the app warns you to check AM and PM.
+- **Same as last week** (in the shift form) copies the times from the same day last week. **Copy last week** (on the Schedule tab) copies the whole week into empty days. If there's nothing to copy, it tells you.
+- The hourly rate comes from the job in Settings, so you don't enter it for each shift.
+
 3. Pay uses your actual time once you've entered it and your scheduled time until then. Past shifts without actual hours are flagged, and Home reminds you about them.
 
 ### Paychecks

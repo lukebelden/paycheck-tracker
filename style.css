@@ -162,3 +162,4 @@ table.tax .tot td{font-weight:800;border-bottom:0}
 .check>small{display:block;font-size:13px}
 table.checks td small{display:block;font-size:12px;color:var(--muted)}
 .check .est{margin-top:4px;font-style:italic}
+.calc.warn{color:light-dark(#9a6500,#ffcf5c)}

@@ -151,7 +151,8 @@ function touchSettings() { S().updatedAt = Date.now(); persist(); queueSync(); }
 // Pay uses the actual time once it's entered, and the scheduled time until then.
 const shiftHours = s => (hasActual(s) ? Math.max(0, +s.minutes || 0) : schedMin(s)) / 60;
 const needsActual = s => !hasActual(s) && s.date < today();
-const schedLabel = s => s.start && s.end ? `${fmtTime(s.start)}–${fmtTime(s.end)}` : '';
+const overnight = s => !!(s.start && s.end) && mins(s.end) <= mins(s.start); // ends after midnight; the shift stays on its start date
+const schedLabel = s => s.start && s.end ? `${fmtTime(s.start)}–${fmtTime(s.end)}${overnight(s) ? ' (next day)' : ''}` : '';
 const rateOf = s => (s.rate === undefined || s.rate === null || s.rate === '') ? (J() ? +J().rate || 0 : 0) : +s.rate;
 const shiftPay = s => shiftHours(s) * rateOf(s);
 /* ---------- taxes (estimates, single filer, 2026 rates) ----------
@@ -344,6 +345,7 @@ function renderSchedule() {
   </div>
   <div class="row-btns">
     ${jobPicker()}
+    <button type="button" class="btn ghost" data-act="copy-week">Copy last week</button>
     <button type="button" class="btn" data-act="fill">${J() ? 'Fill week: ' + esc(J().name) : 'Fill week from template'}</button>
     ${isNow ? '' : '<button type="button" class="btn ghost" data-act="week" data-d="0">Back to this week</button>'}
   </div>
@@ -554,7 +556,7 @@ function openShift(id, date) {
   $('sEnd').value = s ? (s.end || '') : (tplDay ? tplDay.end : '');
   const act = s && hasActual(s) ? +s.minutes : null;
   $('sHrs').value = act === null ? '' : Math.floor(act / 60); $('sMin').value = act === null ? '' : act % 60;
-  $('sRate').value = s ? rateOf(s) : (job ? job.rate : 0);
+  dlgRate = s ? rateOf(s) : (job ? +job.rate || 0 : 0); // rate comes from the job (Settings); an edited shift keeps its own
   $('sNote').value = s ? (s.note || '') : '';
   $('sDelete').hidden = !s;
   shiftCalc();
@@ -562,13 +564,17 @@ function openShift(id, date) {
   if (s && needsActual(s)) setTimeout(() => $('sHrs').focus(), 50);
 }
 const dlgActual = () => ($('sHrs').value === '' && $('sMin').value === '') ? null : dlgMinutes();
+let dlgRate = 0;
+const dlgJob = () => jobs().find(x => x.id === $('sJob').value) || null;
 const dlgMinutes = () => Math.max(0, Math.round((+$('sHrs').value || 0) * 60 + (+$('sMin').value || 0))); // hours may be decimal (7.70)
 function shiftCalc() {
-  const s = { start: $('sStart').value, end: $('sEnd').value, minutes: dlgActual(), rate: +$('sRate').value || 0 };
-  const sm = schedMin(s);
+  const s = { start: $('sStart').value, end: $('sEnd').value, minutes: dlgActual(), rate: dlgRate };
+  const sm = schedMin(s), long = sm > 16 * 60 || (hasActual(s) && s.minutes > 16 * 60);
+  $('sCalc').classList.toggle('warn', long);
+  if (long) { $('sCalc').textContent = `That's ${fmtH(Math.max(sm, hasActual(s) ? s.minutes : 0) / 60)}, which is a very long shift. Check AM and PM. An overnight shift is fine: put the end time on the next morning, for example 10 PM to 6:30 AM.`; return; }
   $('sCalc').textContent = hasActual(s)
-    ? `${fmtHD(shiftHours(s))} worked · ${money(shiftPay(s))}${sm ? ` · scheduled ${fmtH(sm / 60)}` : ''}`
-    : sm ? `${fmtH(sm / 60)} scheduled · est. ${money(shiftPay(s))}. Add actual hours after you work.` : 'Enter scheduled times, actual hours, or both.';
+    ? `${fmtHD(shiftHours(s))} worked · ${money(shiftPay(s))}${sm ? ` · scheduled ${fmtH(sm / 60)}${overnight(s) ? ', ends the next day' : ''}` : ''}`
+    : sm ? `${fmtH(sm / 60)} scheduled${overnight(s) ? ', ends the next day' : ''} · est. ${money(shiftPay(s))}. Add actual hours after you work.` : 'Enter scheduled times, actual hours, or both.';
 }
 $('shiftDlg').addEventListener('close', () => {
   const v = $('shiftDlg').returnValue; $('shiftDlg').returnValue = '';
@@ -576,7 +582,7 @@ $('shiftDlg').addEventListener('close', () => {
     const rec = {
       id: editShiftId || uid(), jobId: $('sJob').value || null, date: $('sDate').value,
       start: $('sStart').value || null, end: $('sEnd').value || null, minutes: dlgActual(),
-      rate: +$('sRate').value || 0, note: $('sNote').value.trim(), updatedAt: Date.now()
+      rate: dlgRate, note: $('sNote').value.trim(), updatedAt: Date.now()
     };
     const i = data.shifts.findIndex(x => x.id === rec.id);
     if (i >= 0) data.shifts[i] = rec; else data.shifts.push(rec);
@@ -641,10 +647,17 @@ $('sCopy').addEventListener('click', () => {
   const m = spanMin($('sStart').value, $('sEnd').value); if (!m) return;
   $('sHrs').value = Math.floor(m / 60); $('sMin').value = m % 60; shiftCalc();
 });
-for (const id of ['sStart', 'sEnd', 'sHrs', 'sMin', 'sRate']) $(id).addEventListener('input', shiftCalc);
+$('sLastWeek').addEventListener('click', () => {
+  const d = $('sDate').value; if (!d) return;
+  const prev = ymd(addDays(parse(d), -7)), jid = $('sJob').value || (J() && J().id);
+  const src = live(data.shifts).filter(x => x.date === prev && (!jid || x.jobId === jid || jobs().length === 1)).sort(byTime)[0];
+  if (!src || !src.start) { $('sCalc').classList.add('warn'); $('sCalc').textContent = `Nothing to copy: there's no scheduled shift on ${fmtDate(prev)}.`; return; }
+  $('sStart').value = src.start; $('sEnd').value = src.end; shiftCalc();
+});
+for (const id of ['sStart', 'sEnd', 'sHrs', 'sMin']) $(id).addEventListener('input', shiftCalc);
 $('sJob').addEventListener('change', () => { // new shift: take the chosen job's rate and break
   const job = jobs().find(x => x.id === $('sJob').value);
-  if (job && !editShiftId) { $('sRate').value = job.rate; shiftCalc(); }
+  if (job && !editShiftId) { dlgRate = +job.rate || 0; shiftCalc(); }
 });
 
 /* ---------- toast ---------- */
@@ -670,8 +683,24 @@ function fillWeek() {
     data.shifts.push(rec); added.push(rec); n++;
   }
   commit();
-  toast(n ? `Added ${n} ${esc(job.name)} shift${n === 1 ? '' : 's'}` : `Those days already have ${job.name} shifts`,
+  toast(n ? `Added ${n} ${job.name} shift${n === 1 ? '' : 's'}` : `Those days already have ${job.name} shifts`,
     n ? () => { for (const r of added) Object.assign(r, { deleted: true, updatedAt: Date.now() }); commit(); } : null);
+}
+function copyLastWeek() { // copies last week's scheduled times into empty days of this week
+  const job = J();
+  if (!job) { toast('Add a job in Settings first'); return; }
+  const ws = viewWeek, prevWk = shiftsBetween(ymd(addDays(ws, -7)), ymd(addDays(ws, -1))).filter(s => (s.jobId || job.id) === job.id && s.start && s.end);
+  if (!prevWk.length) { toast(`Nothing to copy: last week has no scheduled ${job.name} shifts.`); return; }
+  const added = [];
+  for (const p of prevWk) {
+    const date = ymd(addDays(parse(p.date), 7));
+    if (live(data.shifts).some(s => s.date === date && (s.jobId || job.id) === job.id)) continue;
+    const rec = { id: uid(), jobId: job.id, date, start: p.start, end: p.end, minutes: null, rate: +job.rate || 0, note: '', updatedAt: Date.now() };
+    data.shifts.push(rec); added.push(rec);
+  }
+  commit();
+  toast(added.length ? `Copied ${added.length} shift${added.length === 1 ? '' : 's'} from last week` : 'Those days already have shifts',
+    added.length ? () => { for (const r of added) Object.assign(r, { deleted: true, updatedAt: Date.now() }); commit(); } : null);
 }
 function markPaid(id) {
   const b = data.bills.find(x => x.id === id); if (!b) return;
@@ -698,6 +727,7 @@ document.addEventListener('click', e => {
   else if (act === 'filter') { billFilter = el.dataset.f; render(); }
   else if (act === 'week') { const d = +el.dataset.d; viewWeek = d ? addDays(viewWeek, 7 * d) : weekOf(new Date()); render(); }
   else if (act === 'fill') fillWeek();
+  else if (act === 'copy-week') copyLastWeek();
   else if (act === 'goto-schedule') { viewWeek = weekOf(new Date()); go('schedule'); fillWeek(); }
   else if (act === 'tpl-add' && J()) { J().template.push({ day: 5, start: '09:00', end: '17:00' }); touchSettings(); render(); }
   else if (act === 'tpl-del' && J()) { J().template.splice(+el.dataset.i, 1); touchSettings(); render(); }
