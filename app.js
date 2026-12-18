@@ -424,7 +424,7 @@ function renderJobs() {
     <h2>${esc(j.name)}</h2>
     <p>${money(+j.rate || 0)} an hour · usual week ${fmtH(+j.weeklyHours || 0)} (${money((+j.rate || 0) * (+j.weeklyHours || 0))})</p>
     <div class="row-btns">
-      <button type="button" class="btn" data-act="add-shift" data-date="${t}">Add shift</button>
+      <button type="button" class="btn" data-act="add-shift">Add shift</button>
       <button type="button" class="btn ghost" data-act="job-fill">Fill this week</button>
       <button type="button" class="btn ghost" data-act="job-edit">Edit job</button>
     </div>
@@ -549,6 +549,10 @@ function openShift(id, date) {
   $('sJob').innerHTML = jobs().map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('') + (s && s.jobId && !job ? '<option value="">(deleted job)</option>' : '');
   $('sJob').value = job ? job.id : '';
   $('sJobRow').hidden = jobs().length < 2 && !(s && s.jobId && !job);
+  if (!s && !date) { // no day picked: start the day after this job's latest shift
+    const last = (job ? jobShifts(job) : live(data.shifts)).reduce((m, x) => x.date > m ? x.date : m, '');
+    date = last ? ymd(addDays(parse(last), 1)) : today();
+  }
   const tplDay = date && job ? (job.template || []).find(r => +r.day === parse(date).getDay()) : null;
   $('shiftTitle').textContent = s ? (needsActual(s) ? 'Add actual hours' : 'Edit shift') : 'Add shift';
   $('sDate').value = s ? s.date : (date || today());
