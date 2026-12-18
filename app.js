@@ -123,13 +123,41 @@ function demoData() {
   ];
   return { settings, shifts, bills };
 }
+/* ---------- passcode lock: AES-256-GCM, key from the passcode with PBKDF2 (250,000 rounds) ----------
+   The passcode itself is never stored. Real data on this device and the synced Gist copy are both encrypted. */
+const LOCK_KEY = 'pt-lock-v1';
+let lockMeta = (() => { try { return JSON.parse(localStorage.getItem(LOCK_KEY)); } catch (e) { return null; } })(); // { salt }
+let cryptoKey = null, locked = false;
+if (lockMeta && demo) { demo = false; try { localStorage.removeItem(DEMO_FLAG); } catch (e) { } }
+const b64 = buf => { const a = new Uint8Array(buf); let s = ''; for (let i = 0; i < a.length; i += 8192) s += String.fromCharCode.apply(null, a.subarray(i, i + 8192)); return btoa(s); };
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const isBox = x => !!(x && x.enc === 'aes-gcm-pbkdf2' && x.ct);
+async function deriveKey(pass, salt) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: unb64(salt), iterations: 250000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function encryptJSON(obj, key, salt) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+  return { enc: 'aes-gcm-pbkdf2', v: 1, salt, iv: b64(iv), ct: b64(ct) };
+}
+async function decryptJSON(box, key) {
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, key, unb64(box.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
 function load() {
-  try { const d = JSON.parse(localStorage.getItem(dataKey())); if (d) return normalize(d); } catch (e) { }
+  try {
+    const d = JSON.parse(localStorage.getItem(dataKey()));
+    if (isBox(d)) { locked = true; return defaults(); } // stays locked until the passcode is entered
+    if (d) return normalize(d);
+  } catch (e) { }
+  if (!demo && lockMeta) locked = true; // lock is on: never start with blank data that could overwrite the encrypted copy
   return demo ? demoData() : defaults();
 }
 function setDemo(on) {
   demo = on;
   try { if (on) localStorage.setItem(DEMO_FLAG, '1'); else localStorage.removeItem(DEMO_FLAG); } catch (e) { }
+  if (!on && lockMeta) { location.reload(); return; } // back to real data: unlock again with the passcode
   if (on) { data = demoData(); persist(); } else data = load();
   viewWeek = weekOf(new Date());
   $('demoBar').hidden = !demo; setSyncUI(); go('home');
@@ -143,7 +171,14 @@ const J = () => jobs().find(j => j.id === S().activeJob) || jobs()[0] || null;
 const jobName = id => (jobs().find(j => j.id === id) || {}).name || '';
 const jobPicker = () => jobs().length > 1 ? `<label class="pick">Job <select id="jobPick">${jobs().map(j => `<option value="${esc(j.id)}"${J() && J().id === j.id ? ' selected' : ''}>${esc(j.name)}</option>`).join('')}</select></label>` : '';
 const live = l => l.filter(x => !x.deleted);
-function persist() { try { localStorage.setItem(dataKey(), JSON.stringify(data)); } catch (e) { } }
+let persistChain = Promise.resolve();
+function persist() {
+  if (locked) return;
+  if (demo || !lockMeta) { try { localStorage.setItem(dataKey(), JSON.stringify(data)); } catch (e) { } return; }
+  if (!cryptoKey) return;
+  const snap = JSON.parse(JSON.stringify(data)), key = cryptoKey, salt = lockMeta.salt;
+  persistChain = persistChain.then(async () => { localStorage.setItem(KEY, JSON.stringify(await encryptJSON(snap, key, salt))); }).catch(() => { });
+}
 function commit() { persist(); render(); queueSync(); }
 function touchSettings() { S().updatedAt = Date.now(); persist(); queueSync(); }
 
@@ -527,7 +562,8 @@ function renderSettings() {
     ${sync.token ? `
       <p>Connected. Your data is saved to a private GitHub Gist and stays in step on every device you connect.</p>
       <p class="status" id="syncStatus">${esc(syncStatusText())}</p>
-      <div class="row-btns"><button type="button" class="btn" data-act="sync-now">Sync now</button><button type="button" class="btn ghost" data-act="sync-off">Disconnect this device</button></div>`
+      <div class="row-btns"><button type="button" class="btn" data-act="sync-now">Sync now</button><button type="button" class="btn ghost" data-act="sync-off">Disconnect this device</button></div>
+      ${sync.remoteSalt && !lockMeta ? '<p class="note">Forgot the passcode for your synced copy? <button type="button" class="btn danger" data-act="sync-replace">Replace it with this device\'s data</button></p>' : ''}`
     : `
       <p>Sync keeps your shifts and bills the same on your phone and computer. It saves them in a private (secret) Gist on your GitHub account.</p>
       <p class="note">1. <a href="https://github.com/settings/tokens/new?scopes=gist&description=Paycheck%20Tracker" target="_blank" rel="noopener">Create a GitHub token</a> with only the <b>gist</b> box ticked (set "Expiration" to what you like).<br>
@@ -537,6 +573,9 @@ function renderSettings() {
       <div class="row-btns"><button type="button" class="btn" data-act="sync-on">Connect</button></div>
       <p class="status" id="syncStatus">${esc(syncMsg)}</p>`}
   </div>
+
+  <h2>Passcode lock</h2>
+  <div class="panel">${lockPanel()}</div>
 
   <h2>Demo mode</h2>
   <div class="panel">
@@ -774,6 +813,10 @@ document.addEventListener('click', e => {
   else if (act === 'sync-now') doSync();
   else if (act === 'sync-off') { if (confirm('Disconnect sync on this device? Your data stays here and in the Gist.')) { sync = {}; saveSync(); syncMsg = ''; setSyncUI(); render(); } }
   else if (act === 'export') exportData();
+  else if (act === 'lock-on') lockOn();
+  else if (act === 'lock-off') lockOff();
+  else if (act === 'lock-now') location.reload();
+  else if (act === 'sync-replace') { if (confirm('Replace the locked synced copy with the data on this device? The old synced copy will be overwritten.')) { sync.remoteSalt = null; saveSync(); doSync('replace'); } }
   else if (act === 'demo-on') setDemo(true);
   else if (act === 'demo-off') setDemo(false);
   else if (act === 'demo-reset') { data = demoData(); persist(); render(); toast('Demo data reset'); }
@@ -838,7 +881,7 @@ function setSyncUI() {
   txt.textContent = !sync.token ? 'On this device' : syncState === 'busy' ? 'Syncing…' : syncState === 'err' ? 'Sync problem' : 'Synced';
   const st = $('syncStatus'); if (st) st.textContent = sync.token ? syncStatusText() : syncMsg;
 }
-function queueSync() { if (!sync.token || demo) return; clearTimeout(syncTimer); syncTimer = setTimeout(doSync, 2500); }
+function queueSync() { if (!sync.token || demo || locked) return; clearTimeout(syncTimer); syncTimer = setTimeout(doSync, 2500); }
 
 async function gh(path, opt = {}) {
   const r = await fetch('https://api.github.com' + path, {
@@ -871,26 +914,37 @@ function merge(a, b) {
     bills: mergeList(a.bills, b.bills)
   };
 }
-async function doSync() {
-  if (!sync.token || demo) return;
+async function doSync(force) {
+  if (!sync.token || demo || locked) return;
   if (syncing) { again = true; return; }
   syncing = true; syncState = 'busy'; setSyncUI();
   try {
     if (!sync.gistId) sync.gistId = await findGist();
-    let remote = null, remoteText = null;
+    let remote = null, remoteText = null, remoteEnc = false;
     if (sync.gistId) {
       try {
         const g = await gh('/gists/' + sync.gistId);
         const f = g.files[GIST_FILE];
-        if (f) { remoteText = f.truncated ? await (await fetch(f.raw_url, { cache: 'no-store' })).text() : f.content; remote = normalize(JSON.parse(remoteText)); }
+        if (f) {
+          remoteText = f.truncated ? await (await fetch(f.raw_url, { cache: 'no-store' })).text() : f.content;
+          let parsed = JSON.parse(remoteText);
+          if (isBox(parsed) && force !== 'replace') {
+            sync.remoteSalt = parsed.salt; saveSync();
+            if (!cryptoKey || lockMeta.salt !== parsed.salt) { const e = new Error('Your synced copy is locked with a passcode. Go to Settings → Passcode lock and enter the same passcode on this device.'); e.code = 'locked'; throw e; }
+            try { parsed = await decryptJSON(parsed, cryptoKey); } catch (x) { throw new Error("This device's passcode doesn't match the synced copy. Turn the lock off here and on again with the passcode you used on your other device."); }
+            remoteText = JSON.stringify(parsed); remote = normalize(parsed);
+          } else if (!isBox(parsed)) remote = normalize(parsed);
+          remoteEnc = isBox(JSON.parse(f.truncated ? remoteText : f.content));
+        }
       } catch (e) { if (e.code === 404) sync.gistId = null; else throw e; }
     }
     const merged = remote ? merge(data, remote) : data;
-    const out = JSON.stringify(merged);
+    const plain = JSON.stringify(merged), wantEnc = !!(lockMeta && cryptoKey);
+    const out = wantEnc ? JSON.stringify(await encryptJSON(merged, cryptoKey, lockMeta.salt)) : plain;
     if (!sync.gistId) {
       const g = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: 'Paycheck Tracker data (kept in sync by the app)', public: false, files: { [GIST_FILE]: { content: out } } }) });
       sync.gistId = g.id;
-    } else if (out !== remoteText) {
+    } else if (plain !== remoteText || wantEnc !== remoteEnc || force === 'replace') {
       await gh('/gists/' + sync.gistId, { method: 'PATCH', body: JSON.stringify({ files: { [GIST_FILE]: { content: out } } }) });
     }
     if (demo) return; // demo was switched on mid-sync: leave the demo data alone
@@ -920,11 +974,69 @@ async function connectSync() {
 addEventListener('online', queueSync);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') queueSync(); });
 
+/* ---------- lock screen and lock settings ---------- */
+function showLock(msg) {
+  $('lockScreen').hidden = false; $('lockMsg').textContent = msg || '';
+  setTimeout(() => $('lockIn').focus(), 50);
+}
+async function unlock() {
+  const pass = $('lockIn').value; if (!pass) return;
+  $('lockMsg').textContent = 'Unlocking…';
+  try {
+    const key = await deriveKey(pass, lockMeta.salt);
+    const box = JSON.parse(localStorage.getItem(KEY));
+    data = isBox(box) ? normalize(await decryptJSON(box, key)) : (box ? normalize(box) : defaults());
+    cryptoKey = key; locked = false; $('lockIn').value = '';
+    $('lockScreen').hidden = true; viewWeek = weekOf(new Date());
+    persist(); render(); setSyncUI(); if (sync.token) doSync();
+  } catch (e) { $('lockMsg').textContent = 'Wrong passcode. Try again.'; $('lockIn').select(); }
+}
+$('lockForm').addEventListener('submit', e => { e.preventDefault(); unlock(); });
+$('lockForgot').addEventListener('click', () => {
+  if (!confirm('Erase the locked data on this device and start over? Without the passcode it can never be opened again. A backup file you downloaded earlier can still be restored.')) return;
+  try { localStorage.removeItem(KEY); localStorage.removeItem(LOCK_KEY); } catch (e) { }
+  location.reload();
+});
+async function lockOn() {
+  const a = $('lockNew').value, b = $('lockNew2').value;
+  if (a.length < 4) { $('lockStatus').textContent = 'Use at least 4 characters.'; return; }
+  if (a !== b) { $('lockStatus').textContent = "The two passcodes don't match."; return; }
+  $('lockStatus').textContent = 'Turning on…';
+  const salt = sync.remoteSalt || b64(crypto.getRandomValues(new Uint8Array(16))); // match the synced copy if it's already locked
+  cryptoKey = await deriveKey(a, salt); lockMeta = { salt };
+  try { localStorage.setItem(LOCK_KEY, JSON.stringify(lockMeta)); } catch (e) { }
+  persist(); render(); toast('Passcode lock is on'); if (sync.token) doSync();
+}
+function lockOff() {
+  if (!confirm('Turn off the passcode lock? Your data on this device and in the synced copy will no longer be encrypted.')) return;
+  lockMeta = null; cryptoKey = null; sync.remoteSalt = null; saveSync();
+  try { localStorage.removeItem(LOCK_KEY); } catch (e) { }
+  persist(); render(); toast('Passcode lock is off'); if (sync.token) doSync();
+}
+function lockPanel() {
+  if (demo) return '<p class="note">Exit demo mode to set up the passcode lock.</p>';
+  return lockMeta ? `
+    <p><b>On.</b> The app asks for your passcode each time it opens, and after 5 minutes in the background. Your data on this device and your synced copy are encrypted.</p>
+    <div class="row-btns"><button type="button" class="btn" data-act="lock-now">Lock now</button><button type="button" class="btn ghost" data-act="lock-off">Turn off</button></div>`
+  : `
+    <p>Ask for a passcode when the app opens, and encrypt your data on this device and in your synced copy.${sync.remoteSalt ? ' <b>Your synced copy is already locked: enter the same passcode you used on your other device.</b>' : ''}</p>
+    <div class="two"><label>Passcode <input type="password" id="lockNew" autocomplete="new-password"></label>
+    <label>Type it again <input type="password" id="lockNew2" autocomplete="new-password"></label></div>
+    <div class="row-btns"><button type="button" class="btn" data-act="lock-on">Turn on</button></div>
+    <p class="note"><b>Don't forget it.</b> If you lose the passcode, your data can't be recovered. Download a backup first (below).</p>
+    <p class="status" id="lockStatus"></p>`;
+}
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+  else if (lockMeta && !locked && !demo && hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) location.reload(); // auto-lock
+});
+
 /* ---------- start ---------- */
 fromHash();
 $('demoBar').hidden = !demo;
 render();
 setSyncUI();
-if (sync.token) doSync();
+if (locked) showLock(); else if (sync.token) doSync();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => { });
 })();

@@ -78,6 +78,10 @@ Your data is saved in a **secret Gist** on your GitHub account, never in this re
 
 It's an estimate for a single filer using the standard deduction, based on your jobs' usual hours. It's not tax advice. Your real paycheck depends on your W-4 and OR-W-4.
 
+### Lock it with a passcode (optional)
+
+**Settings → Passcode lock → Turn on.** The app then asks for your passcode when it opens and after 5 minutes in the background. Your data on the device and your synced Gist copy are encrypted with it (AES-256), so even someone with the Gist link can't read them. Set the **same passcode** on each device. If you forget it, the data can't be recovered, so download a backup first.
+
 ### Try it with fake data
 
 **Settings → Demo mode → Start demo mode** fills the app with made-up jobs, shifts and bills. Demo data is kept separate and never syncs. Tap **Exit demo** to get your real data back.
