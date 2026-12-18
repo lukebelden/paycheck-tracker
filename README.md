@@ -39,7 +39,7 @@ Each shift has two parts:
 - **Actual time worked**: the real hours and minutes you worked that day (for example 7 h 45 m). You add it after the shift.
 
 1. Tap **Schedule**, then **Fill week** to add your usual week, or tap **+** next to a day to add one shift.
-2. After you work, tap that shift and enter your **actual hours and minutes**. If it matched the schedule exactly, tap **Same as scheduled**.
+2. After you work, tap that shift and enter your **actual time**, either as decimal hours like your timecard (7.70) or as hours and minutes (7 h 42 m). Totals show both, for example 7h 42m (7.70). If it matched the schedule exactly, tap **Same as scheduled**.
 3. Pay uses your actual time once you've entered it and your scheduled time until then. Past shifts without actual hours are flagged, and Home reminds you about them.
 
 ### Paychecks

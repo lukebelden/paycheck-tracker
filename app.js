@@ -13,6 +13,8 @@ const today = () => ymd(new Date());
 const sum = (l, f) => l.reduce((t, x) => t + f(x), 0);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dec = h => (Math.round(h * 100) / 100).toFixed(2); // timecard style, e.g. 7.70
+const fmtHD = h => `${fmtH(h)} (${dec(h)})`;
 const fmtH = h => { const t = Math.round(h * 60), hh = Math.floor(t / 60), mm = t % 60; return mm ? `${hh}h ${mm}m` : `${hh}h`; };
 const fmtDate = (s, o = { weekday: 'short', month: 'short', day: 'numeric' }) => parse(s).toLocaleDateString('en-US', o);
 const fmtTime = t => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}${m ? ':' + pad(m) : ''}${h < 12 ? 'am' : 'pm'}`; };
@@ -203,7 +205,7 @@ function checkCard(j, c, title) {
   return `<div class="check">
     <div class="check-top"><span>${title}${jobs().length > 1 ? ' · ' + esc(j.name) : ''}</span><b>${d === 0 ? 'Payday today' : d === 1 ? 'Payday tomorrow' : 'Payday ' + fmtDate(c.pay)}</b></div>
     <div class="check-amt"><b>≈ ${money(taxOn() ? c.net : c.gross)}</b><small>${taxOn() ? `estimated take-home · ≈ ${money(c.gross)} before tax` : 'estimated, before tax'}</small></div>
-    <small>Pay period ${rangeText(c)} · ${fmtH(c.hours)} · ${c.logged} of ${c.count} shift${c.count === 1 ? '' : 's'} with actual hours${j.periodEnd ? '' : ' · <b>set your pay period in Edit job</b>'}</small>
+    <small>Pay period ${rangeText(c)} · ${fmtHD(c.hours)} · ${c.logged} of ${c.count} shift${c.count === 1 ? '' : 's'} with actual hours${j.periodEnd ? '' : ' · <b>set your pay period in Edit job</b>'}</small>
     <small class="est">Estimate. Your real check may be a little different.</small>
   </div>`;
 }
@@ -315,7 +317,7 @@ function renderHome() {
 
   <h2>Next shifts</h2>
   ${next.length ? `<ul class="list">${next.map(s => `<li class="item" data-act="edit-shift" data-id="${esc(s.id)}" role="button" tabindex="0">
-      <div class="grow"><b>${fmtDate(s.date)}${jobs().length > 1 && jobName(s.jobId) ? ' · ' + esc(jobName(s.jobId)) : ''}</b><small>${schedLabel(s) ? schedLabel(s) + ' · ' : ''}${fmtH(shiftHours(s))} ${hasActual(s) ? 'worked' : 'scheduled'}</small></div>
+      <div class="grow"><b>${fmtDate(s.date)}${jobs().length > 1 && jobName(s.jobId) ? ' · ' + esc(jobName(s.jobId)) : ''}</b><small>${schedLabel(s) ? schedLabel(s) + ' · ' : ''}${hasActual(s) ? fmtHD(shiftHours(s)) + ' worked' : fmtH(shiftHours(s)) + ' scheduled'}</small></div>
       <span class="amt inc">${money(shiftPay(s))}</span></li>`).join('')}</ul>`
     : `<p class="empty">No upcoming shifts. <button type="button" class="btn small" data-act="goto-schedule">Fill this week from your template</button></p>`}
 
@@ -336,7 +338,7 @@ function renderSchedule() {
     <button type="button" data-act="week" data-d="1" aria-label="Next week">›</button>
   </div>
   <div class="stats">
-    <div class="stat"><span>Hours</span><b>${fmtH(hrs)}</b><small>${list.filter(hasActual).length} of ${list.length} logged · goal ${fmtH(sum(jobs(), j => +j.weeklyHours || 0))}</small></div>
+    <div class="stat"><span>Hours</span><b>${fmtH(hrs)}</b><small>${dec(hrs)} hours</small><small>${list.filter(hasActual).length} of ${list.length} logged · goal ${fmtH(sum(jobs(), j => +j.weeklyHours || 0))}</small></div>
     <div class="stat"><span>Gross pay</span><b class="inc">${money(pay)}</b><small>${list.length} shift${list.length === 1 ? '' : 's'}</small></div>
     <div class="stat"><span>${taxOn() ? 'Take-home' : 'Days worked'}</span><b>${taxOn() ? money(net(pay)) : new Set(list.map(s => s.date)).size}</b><small>${taxOn() ? taxNote() : 'this week'}</small></div>
   </div>
@@ -351,7 +353,7 @@ function renderSchedule() {
       <div class="dname"><b>${DAYS[d.getDay()]}</b><span>${d.getDate()}</span></div>
       <div class="dsh">${ss.map(s => `<button type="button" class="shift${hasActual(s) ? '' : ' sched'}" data-act="edit-shift" data-id="${esc(s.id)}">
         <span>${schedLabel(s) || 'Worked'}</span>
-        <small>${jobs().length > 1 && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}${hasActual(s) ? `<b>${fmtH(shiftHours(s))} worked</b> · ${money(shiftPay(s))}` : `${fmtH(shiftHours(s))} scheduled · est. ${money(shiftPay(s))}`}${s.note ? ' · ' + esc(s.note) : ''}</small>
+        <small>${jobs().length > 1 && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}${hasActual(s) ? `<b>${fmtHD(shiftHours(s))} worked</b> · ${money(shiftPay(s))}` : `${fmtH(shiftHours(s))} scheduled · est. ${money(shiftPay(s))}`}${s.note ? ' · ' + esc(s.note) : ''}</small>
         ${needsActual(s) ? '<em class="need">Add actual hours</em>' : ''}</button>`).join('') || '<span class="off">Off</span>'}</div>
       <button type="button" class="add" data-act="add-shift" data-date="${k}" aria-label="Add shift on ${DAYS_LONG[d.getDay()]}">+</button>
     </li>`;
@@ -426,9 +428,9 @@ function renderJobs() {
     </div>
   </div>
   <div class="stats">
-    <div class="stat"><span>This week</span><b>${fmtH(sum(wk, shiftHours))}</b><small>${money(sum(wk, shiftPay))}</small></div>
-    <div class="stat"><span>This month</span><b>${fmtH(sum(mo, shiftHours))}</b><small>${money(sum(mo, shiftPay))}</small></div>
-    <div class="stat"><span>Total worked</span><b>${fmtH(wh)}</b><small>${money(sum(worked, shiftPay))} earned</small></div>
+    <div class="stat"><span>This week</span><b>${fmtH(sum(wk, shiftHours))}</b><small>${dec(sum(wk, shiftHours))} h · ${money(sum(wk, shiftPay))}</small></div>
+    <div class="stat"><span>This month</span><b>${fmtH(sum(mo, shiftHours))}</b><small>${dec(sum(mo, shiftHours))} h · ${money(sum(mo, shiftPay))}</small></div>
+    <div class="stat"><span>Total worked</span><b>${fmtH(wh)}</b><small>${dec(wh)} h · ${money(sum(worked, shiftPay))} earned</small></div>
   </div>
   <div class="stats">
     <div class="stat"><span>Shifts worked</span><b>${worked.length}</b><small>all time</small></div>
@@ -440,13 +442,13 @@ function renderJobs() {
   ${(() => { const [n, cur] = upcomingChecks(j); const past = []; let p = prevPeriod(j, [n.a, n.b]);
     for (let i = 0; i < 4; i++) { const c = paycheck(j, p); if (c.count) past.push(c); p = prevPeriod(j, p); }
     return checkCard(j, n, 'Est. next paycheck') + (cur ? checkCard(j, cur, 'Pay period in progress (est.)') : '') +
-      (past.length ? `<table class="tax checks"><thead><tr><th>Payday</th><th>Hours</th><th>Est. gross</th><th>${taxOn() ? 'Est. take-home' : 'Est. pay'}</th></tr></thead><tbody>${past.map(c => `<tr><td>${fmtDate(c.pay, { month: 'short', day: 'numeric' })}<small>${rangeText(c)}</small></td><td>${fmtH(c.hours)}</td><td>${money(c.gross)}</td><td>${money(c.net)}</td></tr>`).join('')}</tbody></table>` : '');
+      (past.length ? `<table class="tax checks"><thead><tr><th>Payday</th><th>Hours</th><th>Est. gross</th><th>${taxOn() ? 'Est. take-home' : 'Est. pay'}</th></tr></thead><tbody>${past.map(c => `<tr><td>${fmtDate(c.pay, { month: 'short', day: 'numeric' })}<small>${rangeText(c)}</small></td><td>${fmtHD(c.hours)}</td><td>${money(c.gross)}</td><td>${money(c.net)}</td></tr>`).join('')}</tbody></table>` : '');
   })()}
   <h2>Schedule</h2>
   ${upcoming.length ? `<ul class="list">${upcoming.map(s => row(s, hasActual(s) ? `${fmtH(shiftHours(s))} worked` : `${fmtH(shiftHours(s))} scheduled`)).join('')}</ul>`
     : `<p class="empty">Nothing scheduled yet. Tap <b>Fill this week</b> or <b>Add shift</b>.</p>`}
   <h2>Recently worked</h2>
-  ${recent.length ? `<ul class="list">${recent.map(s => row(s, `<b>${fmtH(shiftHours(s))} worked</b>`)).join('')}</ul>`
+  ${recent.length ? `<ul class="list">${recent.map(s => row(s, `<b>${fmtHD(shiftHours(s))} worked</b>`)).join('')}</ul>`
     : '<p class="empty">No actual hours logged yet. After a shift, tap it and enter the hours you worked.</p>'}`;
 }
 
@@ -560,12 +562,12 @@ function openShift(id, date) {
   if (s && needsActual(s)) setTimeout(() => $('sHrs').focus(), 50);
 }
 const dlgActual = () => ($('sHrs').value === '' && $('sMin').value === '') ? null : dlgMinutes();
-const dlgMinutes = () => Math.max(0, Math.round((+$('sHrs').value || 0) * 60 + (+$('sMin').value || 0)));
+const dlgMinutes = () => Math.max(0, Math.round((+$('sHrs').value || 0) * 60 + (+$('sMin').value || 0))); // hours may be decimal (7.70)
 function shiftCalc() {
   const s = { start: $('sStart').value, end: $('sEnd').value, minutes: dlgActual(), rate: +$('sRate').value || 0 };
   const sm = schedMin(s);
   $('sCalc').textContent = hasActual(s)
-    ? `${fmtH(shiftHours(s))} worked · ${money(shiftPay(s))}${sm ? ` (scheduled ${fmtH(sm / 60)})` : ''}`
+    ? `${fmtHD(shiftHours(s))} worked · ${money(shiftPay(s))}${sm ? ` · scheduled ${fmtH(sm / 60)}` : ''}`
     : sm ? `${fmtH(sm / 60)} scheduled · est. ${money(shiftPay(s))}. Add actual hours after you work.` : 'Enter scheduled times, actual hours, or both.';
 }
 $('shiftDlg').addEventListener('close', () => {
