@@ -152,6 +152,24 @@ function touchSettings() { S().updatedAt = Date.now(); persist(); queueSync(); }
 const shiftHours = s => (hasActual(s) ? Math.max(0, +s.minutes || 0) : schedMin(s)) / 60;
 const needsActual = s => !hasActual(s) && s.date < today();
 const overnight = s => !!(s.start && s.end) && mins(s.end) <= mins(s.start); // ends after midnight; the shift stays on its start date
+const canQuickLog = s => !hasActual(s) && s.date <= today(); // today's shift or a past one with no actual time yet
+// Inline box to type the actual total: 7.70, 7:42 or 7h 42m
+const actualBox = s => `<div class="actual-box"><input type="text" inputmode="decimal" data-qa="${esc(s.id)}" placeholder="Actual, e.g. 7.70" aria-label="Actual hours for ${esc(fmtDate(s.date))}" autocomplete="off"><button type="button" class="btn small" data-act="save-actual" data-id="${esc(s.id)}">Save</button></div>`;
+function parseHours(v) {
+  v = String(v || '').trim().toLowerCase(); let m;
+  if ((m = v.match(/^(\d{1,2}):(\d{1,2})$/))) return +m[1] * 60 + +m[2];
+  if ((m = v.match(/^(\d+(?:\.\d+)?)\s*h(?:ours?|rs?)?\s*(?:(\d{1,2})\s*m(?:in(?:utes?)?)?)?$/))) return Math.round(+m[1] * 60) + (+m[2] || 0);
+  if ((m = v.match(/^(\d{1,2})\s*m(?:in(?:utes?)?)?$/))) return +m[1];
+  if (/^\d*\.?\d+$/.test(v)) return Math.round(+v * 60);
+  return null;
+}
+function saveActual(id, f) {
+  const s = data.shifts.find(x => x.id === id); if (!s || !f) return;
+  const m = parseHours(f.value);
+  if (m === null || m <= 0 || m > 24 * 60) { toast('Type the actual time like 7.70, 7:42 or 7h 42m'); f.focus(); return; }
+  s.minutes = m; s.updatedAt = Date.now(); commit();
+  toast(`Saved ${fmtHD(m / 60)} for ${fmtDate(s.date)}`, () => { s.minutes = null; s.updatedAt = Date.now(); commit(); });
+}
 const schedLabel = s => s.start && s.end ? `${fmtTime(s.start)}–${fmtTime(s.end)}${overnight(s) ? ' (next day)' : ''}` : '';
 const rateOf = s => (s.rate === undefined || s.rate === null || s.rate === '') ? (J() ? +J().rate || 0 : 0) : +s.rate;
 const shiftPay = s => shiftHours(s) * rateOf(s);
@@ -339,7 +357,7 @@ function renderSchedule() {
     <button type="button" data-act="week" data-d="1" aria-label="Next week">›</button>
   </div>
   <div class="stats">
-    <div class="stat"><span>Hours</span><b>${fmtH(hrs)}</b><small>${dec(hrs)} hours</small><small>${list.filter(hasActual).length} of ${list.length} logged · goal ${fmtH(sum(jobs(), j => +j.weeklyHours || 0))}</small></div>
+    <div class="stat"><span>Hours</span><b>${fmtH(hrs)}</b><small>${dec(hrs)} h · ${list.filter(hasActual).length} of ${list.length} logged · goal ${fmtH(sum(jobs(), j => +j.weeklyHours || 0))}</small></div>
     <div class="stat"><span>Gross pay</span><b class="inc">${money(pay)}</b><small>${list.length} shift${list.length === 1 ? '' : 's'}</small></div>
     <div class="stat"><span>${taxOn() ? 'Take-home' : 'Days worked'}</span><b>${taxOn() ? money(net(pay)) : new Set(list.map(s => s.date)).size}</b><small>${taxOn() ? taxNote() : 'this week'}</small></div>
   </div>
@@ -353,10 +371,10 @@ function renderSchedule() {
     const k = ymd(d), ss = list.filter(s => s.date === k);
     return `<li class="${k === t ? 'today' : ''}">
       <div class="dname"><b>${DAYS[d.getDay()]}</b><span>${d.getDate()}</span></div>
-      <div class="dsh">${ss.map(s => `<button type="button" class="shift${hasActual(s) ? '' : ' sched'}" data-act="edit-shift" data-id="${esc(s.id)}">
+      <div class="dsh">${ss.map(s => `<div class="shiftwrap"><button type="button" class="shift${hasActual(s) ? '' : ' sched'}" data-act="edit-shift" data-id="${esc(s.id)}">
         <span>${schedLabel(s) || 'Worked'}</span>
         <small>${jobs().length > 1 && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}${hasActual(s) ? `<b>${fmtHD(shiftHours(s))} worked</b> · ${money(shiftPay(s))}` : `${fmtH(shiftHours(s))} scheduled · est. ${money(shiftPay(s))}`}${s.note ? ' · ' + esc(s.note) : ''}</small>
-        ${needsActual(s) ? '<em class="need">Add actual hours</em>' : ''}</button>`).join('') || '<span class="off">Off</span>'}</div>
+        ${needsActual(s) ? '<em class="need">Add actual hours</em>' : ''}</button>${canQuickLog(s) ? actualBox(s) : ''}</div>`).join('') || '<span class="off">Off</span>'}</div>
       <button type="button" class="add" data-act="add-shift" data-date="${k}" aria-label="Add shift on ${DAYS_LONG[d.getDay()]}">+</button>
     </li>`;
   }).join('')}</ul>`;
@@ -416,7 +434,7 @@ function renderJobs() {
   const wh = sum(worked, shiftHours);
   const row = (s, right) => `<li class="item" data-act="edit-shift" data-id="${esc(s.id)}" role="button" tabindex="0">
       <div class="grow"><b>${fmtDate(s.date)}</b><small>${schedLabel(s) ? schedLabel(s) + ' · ' : ''}${right}</small></div>
-      <span class="amt inc">${money(shiftPay(s))}</span></li>`;
+      <span class="amt inc">${money(shiftPay(s))}</span>${canQuickLog(s) ? actualBox(s) : ''}</li>`;
   $('tab-jobs').innerHTML = `
   <div class="jobtabs" role="tablist">${js.map(x => `<button type="button" role="tab" class="${x.id === j.id ? 'on' : ''}" data-act="job-view" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join('')}
     <button type="button" class="addjob" data-act="job-add">+ Add job</button></div>
@@ -720,8 +738,10 @@ function markPaid(id) {
 document.addEventListener('click', e => {
   const tabBtn = e.target.closest('[data-tab]');
   if (tabBtn) { go(tabBtn.dataset.tab); return; }
+  if (e.target.closest('.actual-box') && !e.target.closest('[data-act="save-actual"]')) return; // typing in the box, don't open the shift
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
+  if (act === 'save-actual') { e.stopPropagation(); saveActual(el.dataset.id, el.closest('.actual-box').querySelector('input')); return; }
   if (act === 'paid') { e.stopPropagation(); markPaid(el.dataset.id); }
   else if (act === 'edit-shift') openShift(el.dataset.id);
   else if (act === 'add-shift') openShift(null, el.dataset.date);
@@ -761,6 +781,7 @@ document.addEventListener('click', e => {
   else if (act === 'reset') { if (confirm('Erase all shifts, bills and settings on this device? If sync is on, other devices keep their copy.')) { data = defaults(); sync = {}; saveSync(); persist(); setSyncUI(); render(); } }
 });
 document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.qa) { e.preventDefault(); saveActual(e.target.dataset.qa, e.target); return; }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('li[data-act]')) { e.preventDefault(); e.target.click(); }
 });
 $('syncBtn').addEventListener('click', () => { if (sync.token) doSync(); else go('settings'); });

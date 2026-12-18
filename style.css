@@ -163,3 +163,9 @@ table.tax .tot td{font-weight:800;border-bottom:0}
 table.checks td small{display:block;font-size:12px;color:var(--muted)}
 .check .est{margin-top:4px;font-style:italic}
 .calc.warn{color:light-dark(#9a6500,#ffcf5c)}
+.item{flex-wrap:wrap}
+.actual-box{display:flex;gap:6px;width:100%;margin-top:6px}
+.actual-box input{margin:0;min-height:40px;flex:1;font-size:16px}
+.actual-box .btn{min-height:40px}
+.shiftwrap{display:flex;flex-direction:column;gap:4px;min-width:0}
+.shiftwrap .actual-box{margin-top:0;max-width:240px}
