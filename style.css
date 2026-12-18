@@ -169,3 +169,14 @@ table.checks td small{display:block;font-size:12px;color:var(--muted)}
 .actual-box .btn{min-height:40px}
 .shiftwrap{display:flex;flex-direction:column;gap:4px;min-width:0}
 .shiftwrap .actual-box{margin-top:0;max-width:240px}
+/* Wide screens: the tab bar becomes a sidebar on the left */
+@media(min-width:900px){
+  body{padding-bottom:0;padding-left:96px}
+  .tabs{top:0;bottom:0;right:auto;width:96px;grid-template-columns:none;grid-auto-rows:min-content;align-content:start;gap:6px;
+    padding:calc(76px + env(safe-area-inset-top)) 0 16px;border-top:0;border-right:1px solid var(--line);z-index:4}
+  .tabs button{min-height:68px;margin:0 8px;border-radius:12px}
+  .tabs button.on{background:light-dark(#e6edff,#1d2a4a)}
+  .top{position:sticky;z-index:5}
+  #toast{bottom:24px;left:calc(50% + 48px)}
+  .demobar{top:60px}
+}
