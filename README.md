@@ -25,6 +25,8 @@ Track your work shifts, your pay, and your bills and subscriptions, on your phon
 2. Tap **Add a job**. Type the workplace, hourly rate and hours per week.
 3. Under **Usual week**, set the days and start/end times you're normally scheduled.
 
+4. Under **Pay schedule**, pick how often you're paid (**every 2 weeks** by default). Enter the last day of a recent pay period and how many days later payday is. Both are on your pay stub.
+
 Got a second job? Tap **Add a job** again (in Settings or on the **Jobs** tab). Delete a job from its edit section in Settings.
 
 **Jobs tab:** each job gets its own tab with its name. Open one to see that job's schedule, actual hours that still need entering, recent shifts, and totals: this week, this month, this year, total time worked, money earned and average shift length.
@@ -39,6 +41,10 @@ Each shift has two parts:
 1. Tap **Schedule**, then **Fill week** to add your usual week, or tap **+** next to a day to add one shift.
 2. After you work, tap that shift and enter your **actual hours and minutes**. If it matched the schedule exactly, tap **Same as scheduled**.
 3. Pay uses your actual time once you've entered it and your scheduled time until then. Past shifts without actual hours are flagged, and Home reminds you about them.
+
+### Paychecks
+
+Home and each job's page show your **estimated next paycheck**: the pay period dates, payday, hours, and roughly what you'll get before and after tax. Taxes are worked out per paycheck, the way withholding does it. These are estimates, so your real check may be a little different.
 
 ### 5. Add your bills and subscriptions
 

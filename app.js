@@ -54,7 +54,7 @@ function defaults() {
 // A job template: pay rate, usual hours per week, and the usual week of scheduled shifts.
 // The default week is 4 days x 9:00-5:00 = 32 hours.
 function newJob(name) {
-  return { id: uid(), name: name || 'New job', rate: 0, weeklyHours: 32,
+  return { id: uid(), name: name || 'New job', rate: 0, weeklyHours: 32, payFreq: 'biweekly', periodEnd: '', payLag: 5,
     template: [1, 2, 3, 4].map(day => ({ day, start: '09:00', end: '17:00' })) };
 }
 // Each shift can have a schedule (start/end) and the actual time worked (minutes, set later).
@@ -81,7 +81,7 @@ function normalize(d) {
   for (const k of ['job', 'rate', 'weeklyHours', 'breakMin', 'template']) delete st[k];
   st.jobs = st.jobs.map(j => {
     const { breakMin, ...rest } = j;
-    return { ...rest, template: (j.template || []).map(cleanTemplateRow) };
+    return { payFreq: 'biweekly', periodEnd: '', payLag: 5, ...rest, template: (j.template || []).map(cleanTemplateRow) };
   });
   if (!(d && d.settings && TAX_MODES[d.settings.taxMode])) st.taxMode = +st.taxPct ? 'flat' : 'none'; // older data had only a percentage
   return {
@@ -96,9 +96,9 @@ let demo = (() => { try { return localStorage.getItem(DEMO_FLAG) === '1'; } catc
 const dataKey = () => demo ? DEMO_KEY : KEY;
 function demoData() {
   const t = new Date(), d = n => ymd(addDays(t, n)), now = Date.now();
-  const a = { id: 'demo-a', name: 'Burrito Barn', rate: 17.25, weeklyHours: 30,
+  const a = { id: 'demo-a', name: 'Burrito Barn', rate: 17.25, weeklyHours: 30, payFreq: 'biweekly', periodEnd: ymd(addDays(weekOf(t), -1)), payLag: 5,
     template: [1, 3, 5].map(day => ({ day, start: '10:00', end: '20:00' })) };
-  const b = { id: 'demo-b', name: 'Weekend Delivery', rate: 15, weeklyHours: 8,
+  const b = { id: 'demo-b', name: 'Weekend Delivery', rate: 15, weeklyHours: 8, payFreq: 'weekly', periodEnd: ymd(addDays(weekOf(t), -1)), payLag: 3,
     template: [6, 0].map(day => ({ day, start: '12:00', end: '16:00' })) };
   const settings = { taxMode: 'or', taxPct: 0, weekStart: 1, jobs: [a, b], activeJob: a.id, updatedAt: now };
   const shifts = [];
@@ -163,6 +163,51 @@ function bracketTax(x, br) {
   for (let i = 0; i < br.length; i++) { const lo = br[i][0], hi = i + 1 < br.length ? br[i + 1][0] : Infinity; if (x > lo) t += (Math.min(x, hi) - lo) * br[i][1]; }
   return t;
 }
+/* ---------- pay periods and paychecks ---------- */
+const PAYF = {
+  weekly: { label: 'Every week', n: 52 },
+  biweekly: { label: 'Every 2 weeks (biweekly)', n: 26 },
+  semimonthly: { label: 'Twice a month (1st–15th, 16th–end)', n: 24 },
+  monthly: { label: 'Once a month', n: 12 }
+};
+const payF = j => PAYF[j.payFreq] ? j.payFreq : 'biweekly';
+function periodFor(j, dateStr) { // [first day, last day] of the pay period holding dateStr
+  const d = parse(dateStr), f = payF(j), y = d.getFullYear(), m = d.getMonth();
+  if (f === 'semimonthly') return d.getDate() <= 15 ? [ymd(new Date(y, m, 1)), ymd(new Date(y, m, 15))] : [ymd(new Date(y, m, 16)), ymd(new Date(y, m + 1, 0))];
+  if (f === 'monthly') return [ymd(new Date(y, m, 1)), ymd(new Date(y, m + 1, 0))];
+  const len = f === 'weekly' ? 7 : 14;
+  const first = j.periodEnd ? addDays(parse(j.periodEnd), 1) : weekOf(new Date(2026, 0, 5)); // anchor: day after a known period end
+  const k = Math.floor(Math.round((d - first) / 864e5) / len), st = addDays(first, k * len);
+  return [ymd(st), ymd(addDays(st, len - 1))];
+}
+const payday = (j, end) => ymd(addDays(parse(end), +j.payLag || 0));
+function checkNet(g, j) { // taxes worked out for one paycheck, the way withholding annualizes it
+  const m = S().taxMode;
+  if (m === 'flat') return g * (1 - Math.min(60, +S().taxPct || 0) / 100);
+  if (m !== 'or' && m !== 'fed') return g;
+  const n = PAYF[payF(j)].n;
+  return g - sum(taxLines(g * n), l => l[1]) / n;
+}
+function paycheck(j, [a, b]) {
+  const ss = jobShifts(j).filter(s => s.date >= a && s.date <= b), g = sum(ss, shiftPay);
+  return { a, b, pay: payday(j, b), hours: sum(ss, shiftHours), gross: g, net: checkNet(g, j), count: ss.length, logged: ss.filter(hasActual).length };
+}
+const prevPeriod = (j, p) => periodFor(j, ymd(addDays(parse(p[0]), -1)));
+function upcomingChecks(j) { // the next paycheck, and the period still being worked if that's a different one
+  const cur = periodFor(j, today()), prev = prevPeriod(j, cur);
+  return payday(j, prev[1]) >= today() ? [paycheck(j, prev), paycheck(j, cur)] : [paycheck(j, cur), null];
+}
+const rangeText = c => `${fmtDate(c.a, { month: 'short', day: 'numeric' })} – ${fmtDate(c.b, { month: 'short', day: 'numeric' })}`;
+function checkCard(j, c, title) {
+  const d = daysUntil(c.pay);
+  return `<div class="check">
+    <div class="check-top"><span>${title}${jobs().length > 1 ? ' · ' + esc(j.name) : ''}</span><b>${d === 0 ? 'Payday today' : d === 1 ? 'Payday tomorrow' : 'Payday ' + fmtDate(c.pay)}</b></div>
+    <div class="check-amt"><b>≈ ${money(taxOn() ? c.net : c.gross)}</b><small>${taxOn() ? `estimated take-home · ≈ ${money(c.gross)} before tax` : 'estimated, before tax'}</small></div>
+    <small>Pay period ${rangeText(c)} · ${fmtH(c.hours)} · ${c.logged} of ${c.count} shift${c.count === 1 ? '' : 's'} with actual hours${j.periodEnd ? '' : ' · <b>set your pay period in Edit job</b>'}</small>
+    <small class="est">Estimate. Your real check may be a little different.</small>
+  </div>`;
+}
+
 const annualGross = () => sum(jobs(), j => (+j.weeklyHours || 0) * (+j.rate || 0)) * 52;
 function taxLines(G) { // yearly amounts for yearly gross G
   const fed = bracketTax(Math.max(0, G - FED.std), FED.br);
@@ -262,6 +307,7 @@ function renderHome() {
     <div class="stat"><span>Monthly bills</span><b class="out">${money(billsMo)}</b><small>${bills.length} recurring</small></div>
     <div class="stat"><span>Left over</span><b class="${left < 0 ? 'out' : ''}">${money(left)}</b><small>per month</small></div>
   </div>
+  ${jobs().map(j => { const [n, cur] = upcomingChecks(j); return checkCard(j, n, 'Est. next paycheck') + (cur ? checkCard(j, cur, 'Pay period in progress (est.)') : ''); }).join('')}
   <div class="split"><div class="bar"><span style="width:${pct}%"></span></div>
     <p>${bills.length ? `${pct.toFixed(0)}% of your monthly pay goes to bills and subscriptions.` : 'Add your bills and subscriptions to see how much of your pay they take.'}
     ${mShifts.length ? ` This month: ${fmtH(sum(mShifts, shiftHours))}, ${money(sum(mShifts, shiftPay))} gross.` : ''}</p></div>
@@ -390,6 +436,12 @@ function renderJobs() {
     <div class="stat"><span>This year</span><b>${fmtH(sum(yr, shiftHours))}</b><small>${money(sum(yr, shiftPay))}${taxOn() ? `, ~${money(net(sum(yr, shiftPay)))} take-home` : ''}</small></div>
   </div>
   ${missing.length ? `<h2>Needs actual hours</h2><ul class="list">${missing.map(s => row(s, `<span class="due-soon">Add actual hours</span>`)).join('')}</ul>` : ''}
+  <h2>Paychecks</h2>
+  ${(() => { const [n, cur] = upcomingChecks(j); const past = []; let p = prevPeriod(j, [n.a, n.b]);
+    for (let i = 0; i < 4; i++) { const c = paycheck(j, p); if (c.count) past.push(c); p = prevPeriod(j, p); }
+    return checkCard(j, n, 'Est. next paycheck') + (cur ? checkCard(j, cur, 'Pay period in progress (est.)') : '') +
+      (past.length ? `<table class="tax checks"><thead><tr><th>Payday</th><th>Hours</th><th>Est. gross</th><th>${taxOn() ? 'Est. take-home' : 'Est. pay'}</th></tr></thead><tbody>${past.map(c => `<tr><td>${fmtDate(c.pay, { month: 'short', day: 'numeric' })}<small>${rangeText(c)}</small></td><td>${fmtH(c.hours)}</td><td>${money(c.gross)}</td><td>${money(c.net)}</td></tr>`).join('')}</tbody></table>` : '');
+  })()}
   <h2>Schedule</h2>
   ${upcoming.length ? `<ul class="list">${upcoming.map(s => row(s, hasActual(s) ? `${fmtH(shiftHours(s))} worked` : `${fmtH(shiftHours(s))} scheduled`)).join('')}</ul>`
     : `<p class="empty">Nothing scheduled yet. Tap <b>Fill this week</b> or <b>Add shift</b>.</p>`}
@@ -418,6 +470,11 @@ function renderSettings() {
       <label>Hours per week <input id="setHours" type="number" step="0.5" min="0" inputmode="decimal" value="${esc(j.weeklyHours)}"></label>
     </div>
     <p class="note">A new rate applies to new shifts. Shifts you already added keep the rate they were saved with.</p>
+    <h3 class="sub">Pay schedule</h3>
+    <label>How often you're paid <select id="setPayFreq">${Object.entries(PAYF).map(([k, f]) => `<option value="${k}"${payF(j) === k ? ' selected' : ''}>${f.label}</option>`).join('')}</select></label>
+    ${payF(j) === 'weekly' || payF(j) === 'biweekly' ? `<label>Last day of a recent pay period <input id="setPeriodEnd" type="date" value="${esc(j.periodEnd || '')}"></label>` : ''}
+    <label>Payday is how many days after the period ends? <input id="setPayLag" type="number" min="0" max="31" step="1" inputmode="numeric" value="${esc(j.payLag ?? 5)}"></label>
+    <p class="note">Your pay stub shows the pay period dates and the pay date. ${j.periodEnd || !(payF(j) === 'weekly' || payF(j) === 'biweekly') ? `Your next payday: <b>${fmtDate(upcomingChecks(j)[0].pay)}</b>.` : 'Enter the last day of one pay period so the app lines up your paychecks.'}</p>
     <h3 class="sub">Usual week</h3>
     <p class="note">"Fill week" adds these scheduled shifts for ${esc(j.name)}: ${fmtH(tplHours)} a week. You add the actual hours each day after you work.</p>
     <div id="tplRows">${tpl.map((r, i) => `<div class="trow">
@@ -675,7 +732,7 @@ $('syncBtn').addEventListener('click', () => { if (sync.token) doSync(); else go
 // settings fields save on change without re-rendering mid-typing
 document.addEventListener('change', e => {
   const t = e.target, s = S();
-  const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0] };
+  const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0], setPayFreq: ['payFreq', v => v], setPeriodEnd: ['periodEnd', v => v], setPayLag: ['payLag', v => Math.max(0, Math.min(31, Math.round(+v || 0)))] };
   if (t.id === 'setTaxMode') { s.taxMode = t.value; touchSettings(); render(); return; }
   const map = { setTax: ['taxPct', v => Math.min(60, Math.max(0, +v || 0))], setWeek: ['weekStart', v => +v] };
   if (t.id === 'jobPick') { s.activeJob = t.value; touchSettings(); render(); }

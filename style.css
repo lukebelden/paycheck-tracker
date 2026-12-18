@@ -154,3 +154,11 @@ table.tax .tot td{font-weight:800;border-bottom:0}
 .jobhead h2{font-size:32px;margin:18px 0 4px}
 .jobhead p{margin:0;color:var(--muted)}
 .stats+.stats{margin-top:10px}
+.check{margin-top:12px;background:var(--card);border-radius:var(--r);padding:14px;border-left:5px solid var(--green)}
+.check-top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:14px;color:var(--muted)}
+.check-top b{color:var(--ink)}
+.check-amt{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:4px 0}
+.check-amt b{font-size:30px;font-weight:800;color:var(--green);line-height:1.1}
+.check>small{display:block;font-size:13px}
+table.checks td small{display:block;font-size:12px;color:var(--muted)}
+.check .est{margin-top:4px;font-style:italic}
