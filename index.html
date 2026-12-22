@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
 <header class="top">
@@ -99,6 +99,28 @@
   </form>
 </dialog>
 
+<dialog id="payDlg">
+  <form method="dialog" id="payForm">
+    <h2 id="payTitle">I got paid</h2>
+    <p class="note" id="payHint"></p>
+    <div class="two">
+      <label>Amount you got ($) <input type="number" id="pAmount" min="0" step="0.01" inputmode="decimal" required></label>
+      <label>Day you got paid <input type="date" id="pDate" required></label>
+    </div>
+    <p class="note">Pay period from your pay stub (optional, but it lets the app work out your next paydays):</p>
+    <div class="two">
+      <label>Period start <input type="date" id="pA"></label>
+      <label>Period end <input type="date" id="pB"></label>
+    </div>
+    <div class="actions">
+      <button value="delete" id="pDelete" class="btn danger" formnovalidate>Delete</button>
+      <span></span>
+      <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
+      <button value="save" class="btn">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="lockScreen" class="lock" hidden>
   <form id="lockForm" class="lock-card">
     <img src="icon-192.png" alt="" width="64" height="64">
@@ -111,6 +133,6 @@
 </div>
 <div id="toast" role="status" hidden><span id="toastMsg"></span><button type="button" id="toastUndo">Undo</button></div>
 
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>

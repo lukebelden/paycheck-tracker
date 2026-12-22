@@ -184,3 +184,11 @@ table.checks td small{display:block;font-size:12px;color:var(--muted)}
 .lock-card{width:min(380px,100%);background:var(--bg);color:var(--ink);border-radius:20px;padding:24px;display:grid;gap:10px;text-align:center}
 .lock-card img{margin:0 auto;border-radius:14px}
 .lock-card label{text-align:left}
+.check.expected{border-left-color:var(--muted)}
+.check.late{border-left-color:#e0a030}
+.check-top i{font-style:normal;font-weight:600}
+.check .row-btns{margin-top:10px}
+.linkbtn{background:none;border:0;padding:0;font:inherit;cursor:pointer;text-decoration:underline}
+.check.paidcheck{border-left-color:var(--green)}
+.paid-tag{color:var(--green);font-weight:600}
+table.checks td .btn.small{white-space:normal}

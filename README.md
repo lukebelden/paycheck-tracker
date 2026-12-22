@@ -50,6 +50,14 @@ Each shift has two parts:
 
 Home and each job's page show your **estimated next paycheck**: the pay period dates, payday, hours, and roughly what you'll get before and after tax. Taxes are worked out per paycheck, the way withholding does it. These are estimates, so your real check may be a little different.
 
+Every paycheck starts as **expected**. Nothing counts as paid until you say so:
+
+1. When the money arrives, tap **I got paid** on the paycheck card (Home or Jobs).
+2. Type the amount you actually got and the day it came. From your pay stub, add the pay period start and end dates.
+3. Save. The check now shows as **Paid**, next to what the app estimated.
+
+New job and don't know your payday yet? Leave it. The card shows what you've earned so far and says "Payday not known yet". Your first confirmed check, with its pay period dates, sets the pay schedule, and the app works out the next paydays from it. A payday that passes without a confirmation shows as **not confirmed yet**. Tap **Paid** on a check to edit or delete it.
+
 ### 5. Add your bills and subscriptions
 
 1. Tap **Bills**.
