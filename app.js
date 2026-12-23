@@ -51,7 +51,9 @@ function defaults() {
     settings: { taxMode: 'none', taxPct: 0, weekStart: 1, jobs: [], activeJob: null, budget: newBudget(), updatedAt: 0 },
     shifts: [],
     bills: [],
-    paychecks: [] // paychecks you confirmed: {id, jobId, a, b (pay period), date (day paid), amount}
+    paychecks: [], // paychecks you confirmed: {id, jobId, a, b (pay period), date (day paid), amount}
+    goals: [], // savings goals: {id, name, target, by (optional date)}
+    deposits: [] // money put toward a goal: {id, goalId, date, amount (negative = took out), start (saved before the goal was added)}
   };
 }
 // Budget rules. kind: save (set aside) | spend; how: pay (% of the paycheck) | pct (% of what's left after bills) | fixed ($ per paycheck).
@@ -109,7 +111,9 @@ function normalize(d) {
     settings: st,
     shifts: Array.isArray(d && d.shifts) ? d.shifts.map(cleanShift) : [],
     bills: Array.isArray(d && d.bills) ? d.bills : [],
-    paychecks: Array.isArray(d && d.paychecks) ? d.paychecks : []
+    paychecks: Array.isArray(d && d.paychecks) ? d.paychecks : [],
+    goals: Array.isArray(d && d.goals) ? d.goals : [],
+    deposits: Array.isArray(d && d.deposits) ? d.deposits : []
   };
 }
 /* Demo mode: made-up data kept under its own storage key. It never syncs and never touches real data. */
@@ -145,7 +149,9 @@ function demoData() {
   ];
   const pe = parse(a.periodEnd), pa = ymd(addDays(pe, -27)), pb = ymd(addDays(pe, -14));
   const paychecks = [{ id: 'demo-check-1', jobId: a.id, a: pa, b: pb, date: ymd(addDays(parse(pb), 5)), amount: 812.4, updatedAt: now }];
-  return { settings, shifts, bills, paychecks };
+  const goals = [{ id: 'demo-goal-1', name: 'Emergency fund', target: 500, by: '', createdAt: now - 1, updatedAt: now }, { id: 'demo-goal-2', name: 'Vacation', target: 800, by: d(150), createdAt: now, updatedAt: now }];
+  const deposits = [{ id: 'demo-dep-1', goalId: 'demo-goal-1', date: d(-20), amount: 180, start: true, updatedAt: now }, { id: 'demo-dep-2', goalId: 'demo-goal-1', date: d(0), amount: 60, updatedAt: now }];
+  return { settings, shifts, bills, paychecks, goals, deposits };
 }
 /* ---------- passcode lock: AES-256-GCM, key from the passcode with PBKDF2 (250,000 rounds) ----------
    The passcode itself is never stored. Real data on this device and the synced Gist copy are both encrypted. */
@@ -672,7 +678,7 @@ function renderBudget() {
   <div class="row-btns"><button type="button" class="btn" data-act="rule-add">Add a rule</button></div>`;
   if (!j || !schedKnown(j)) {
     $('tab-budget').innerHTML = `<h2>Budget</h2><p class="empty">${j ? `The budget needs to know when ${esc(j.name)} pays you. Confirm your first paycheck and it fills in.` : 'Add your job first, so the budget knows your paychecks.'}
-      <button type="button" class="btn small" ${j ? `data-act="pay-confirm" data-job="${esc(j.id)}">I got paid` : 'data-act="job-add">Add a job'}</button></p>${rulesHtml}`;
+      <button type="button" class="btn small" ${j ? `data-act="pay-confirm" data-job="${esc(j.id)}">I got paid` : 'data-act="job-add">Add a job'}</button></p>${goalsHtml()}${rulesHtml}`;
     return;
   }
   const p = budgetPlan(j, budView);
@@ -704,11 +710,111 @@ function renderBudget() {
   ${isCur && !p.c.paid ? `<div class="row-btns"><button type="button" class="btn small" data-act="pay-confirm" data-job="${esc(j.id)}" data-a="${p.c.a}" data-b="${p.c.b}" data-pay="${p.c.pay}">I got paid</button></div>` : ''}
   ${!taxOn() && !p.c.paid ? '<p class="note">Estimates are before tax, so the real amount will be lower. Turn on a tax estimate in Settings.</p>' : ''}
   ${unknown.length ? `<p class="note">Not counted yet: ${unknown.map(x => esc(x.name)).join(', ')}. Its payday isn't known.</p>` : ''}
+  ${goalsHtml()}
   ${rulesHtml}
   <h2>Bills this paycheck covers</h2>
   ${p.bills.length ? `<ul class="blines">${p.bills.map(b => `<li class="bline"><div><b>${esc(b.name)}</b><small>${b.paid ? '✓ Paid' : (b.by < today() ? 'Overdue, was due ' : b.due < today() ? 'Was due ' : 'Due ') + fmtDate(b.due) + (b.by > b.due && b.by >= today() ? ', pay by ' + fmtDate(b.by) : '')}</small></div><span class="amt">${money(b.amount)}</span></li>`).join('')}</ul>`
     : `<p class="empty">No bills due by ${fmtDate(p.to)}. <button type="button" class="btn small" data-act="add-bill">Add a bill</button></p>`}`;
 }
+/* ---------- savings goals ---------- */
+const GOAL_IDEAS = [['Emergency fund', 500], ['Car repair', ''], ['Vacation', ''], ['New phone', ''], ['Moving out', '']];
+const goalDeposits = id => live(data.deposits).filter(d => d.goalId === id).sort((a, b) => b.date.localeCompare(a.date) || (b.updatedAt || 0) - (a.updatedAt || 0));
+const goalSaved = id => cents(sum(goalDeposits(id), d => +d.amount || 0));
+const goalList = () => live(data.goals).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+function goalMoney() { // this paycheck's savings: planned (without debt payoff), already put toward goals, and still to put away
+  const j = budJob(); if (!j || !schedKnown(j)) return null;
+  const p = budgetPlan(j, 'cur'); if (!p.hasCur) return null;
+  const plan = cents(sum(p.rows.filter(r => r.kind === 'save' && r.id !== 'rule-debt'), r => r.amount)), ids = new Set(goalList().map(g => g.id));
+  const done = cents(sum(live(data.deposits).filter(d => ids.has(d.goalId) && !d.start && d.date >= p.c.start), d => +d.amount || 0));
+  return { plan, done, left: cents(Math.max(0, plan - Math.max(0, done))) };
+}
+function goalHint(g, left, m) {
+  const j = budJob();
+  if (left <= 0) return 'Reached. Nice work!';
+  const days = g.by ? daysUntil(g.by) : 0;
+  if (g.by && days < 0) return `${money(left)} to go. The date you picked, ${fmtDate(g.by)}, has passed`;
+  if (g.by && j) { const n = Math.max(1, Math.floor(days / (365 / PAYF[payF(j)].n))); return `${money(left)} to go · about ${money(Math.ceil(left / n * 100) / 100)} from each paycheck to make it by ${shortDate(g.by)}`; }
+  if (m && m.plan > 0) { const n = Math.ceil(left / m.plan); return `${money(left)} to go · about ${n} paycheck${n === 1 ? '' : 's'} if all your savings go here`; }
+  return `${money(left)} to go`;
+}
+function goalsHtml() {
+  const gs = goalList(), m = goalMoney(), have = new Set(gs.map(g => g.name.toLowerCase()));
+  return `<h2>Savings goals</h2>
+  ${gs.length && m && m.plan > 0 ? `<p class="note">${m.left > 0 ? `This paycheck sets aside ${money(m.plan)}. ${m.done > 0 ? `You've put ${money(m.done)} toward goals, so ` : ''}<b>${money(m.left)}</b> is still to put away.` : `All ${money(m.plan)} of this paycheck's savings is put away.`}</p>` : ''}
+  ${gs.length ? `<ul class="list">${gs.map(g => {
+    const got = goalSaved(g.id), t = +g.target || 0, left = cents(t - got), pc = t > 0 ? Math.max(0, Math.min(100, got / t * 100)) : 0;
+    return `<li class="item goal" data-act="goal-edit" data-id="${esc(g.id)}" role="button" tabindex="0">
+      <div class="grow"><b>${esc(g.name)}</b><small>${goalHint(g, left, m)}</small></div>
+      <span class="amt">${money(got)}<small>of ${money(t)}</small></span>
+      <div class="gbar" role="progressbar" aria-label="${esc(g.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.floor(pc)}"><span style="width:${pc}%"></span></div>
+      <button type="button" class="btn small" data-act="goal-money" data-id="${esc(g.id)}">Add or take out money</button></li>`;
+  }).join('')}</ul>` : '<p class="empty">Pick something to save for. Each goal keeps a running total, so you can see how close you are.</p>'}
+  <div class="chips" aria-label="Goal ideas">${GOAL_IDEAS.map((g, i) => have.has(g[0].toLowerCase()) ? '' : `<button type="button" data-act="goal-idea" data-i="${i}">+ ${g[0]}</button>`).join('')}</div>
+  <div class="row-btns"><button type="button" class="btn" data-act="goal-add">Add a goal</button></div>`;
+}
+let editGoalId = null, moneyGoalId = null;
+function openGoal(id, preset) {
+  const g = id ? data.goals.find(x => x.id === id) : null, p = g || preset || {};
+  editGoalId = g ? g.id : null;
+  $('goalTitle').textContent = g ? 'Edit goal' : 'Add a goal';
+  $('gName').value = p.name || ''; $('gTarget').value = p.target ?? ''; $('gBy').value = p.by || ''; $('gStart').value = '';
+  $('gStartRow').hidden = !!g; $('gDelete').hidden = !g;
+  goalHistory(); $('goalDlg').showModal();
+  if (!g) setTimeout(() => $(p.name ? 'gTarget' : 'gName').focus(), 50);
+}
+function goalHistory() {
+  const l = editGoalId ? goalDeposits(editGoalId) : [];
+  $('gHistory').innerHTML = l.length ? `<h3 class="sub">History</h3><ul class="blines">${l.slice(0, 12).map(d => `<li class="bline"><div><b>${money(+d.amount || 0)}</b><small>${fmtDate(d.date)}${d.start ? ' · already saved' : d.amount < 0 ? ' · took out' : ''}</small></div>
+    <button type="button" class="btn danger" data-act="dep-del" data-id="${esc(d.id)}" aria-label="Remove ${money(+d.amount || 0)} from ${esc(fmtDate(d.date))}">Remove</button></li>`).join('')}</ul>` : '';
+}
+function addDeposit(goalId, amount, date, start) {
+  const d = { id: uid(), goalId, date, amount: cents(amount), ...(start ? { start: true } : {}), updatedAt: Date.now() };
+  data.deposits.push(d); return d;
+}
+$('goalForm').addEventListener('submit', e => {
+  if (!e.submitter || e.submitter.value !== 'save') return;
+  const msg = !$('gName').value.trim() ? 'Give the goal a name.' : !(+$('gTarget').value > 0) ? 'Enter how much you want to save.' : '';
+  $('gMsg').textContent = msg; if (msg) e.preventDefault();
+});
+$('goalDlg').addEventListener('close', () => {
+  const v = $('goalDlg').returnValue; $('goalDlg').returnValue = ''; $('gMsg').textContent = '';
+  if (v === 'save') {
+    const old = editGoalId ? data.goals.find(x => x.id === editGoalId) : null;
+    const g = { ...(old || { id: uid(), createdAt: Date.now() }), name: $('gName').value.trim(), target: cents(+$('gTarget').value), by: $('gBy').value, updatedAt: Date.now() };
+    const i = data.goals.findIndex(x => x.id === g.id);
+    if (i >= 0) data.goals[i] = g; else data.goals.push(g);
+    if (!old && +$('gStart').value > 0) addDeposit(g.id, +$('gStart').value, today(), true);
+    commit();
+  } else if (v === 'delete' && editGoalId) {
+    const g = data.goals.find(x => x.id === editGoalId);
+    Object.assign(g, { deleted: true, updatedAt: Date.now() }); commit();
+    toast(`${g.name} deleted`, () => { Object.assign(g, { deleted: false, updatedAt: Date.now() }); commit(); });
+  } else render(); // history entries may have been removed
+});
+function openGoalMoney(id) {
+  const g = data.goals.find(x => x.id === id); if (!g) return;
+  moneyGoalId = id;
+  const m = goalMoney(), got = goalSaved(id), left = Math.max(0, cents((+g.target || 0) - got));
+  $('gmTitle').textContent = g.name;
+  $('gmHint').textContent = `${money(got)} saved so far. Move the money in your bank's app too: this only keeps track.`;
+  $('gmKind').value = 'in'; $('gmDate').value = today(); $('gmMsg').textContent = '';
+  $('gmAmount').value = m && m.left > 0 && left > 0 ? Math.min(m.left, left).toFixed(2) : '';
+  $('goalMoneyDlg').showModal(); setTimeout(() => $('gmAmount').select(), 50);
+}
+$('goalMoneyForm').addEventListener('submit', e => {
+  if (!e.submitter || e.submitter.value !== 'save') return;
+  const v = +$('gmAmount').value || 0, got = goalSaved(moneyGoalId);
+  const msg = v <= 0 ? 'Enter an amount above 0.' : !$('gmDate').value ? 'Pick a date.' : $('gmKind').value === 'out' && v > got ? `You only have ${money(got)} in this goal.` : '';
+  $('gmMsg').textContent = msg; if (msg) e.preventDefault();
+});
+$('goalMoneyDlg').addEventListener('close', () => {
+  const v = $('goalMoneyDlg').returnValue; $('goalMoneyDlg').returnValue = '';
+  const g = data.goals.find(x => x.id === moneyGoalId); if (v !== 'save' || !g) return;
+  const out = $('gmKind').value === 'out', before = goalSaved(g.id), d = addDeposit(g.id, (out ? -1 : 1) * +$('gmAmount').value, $('gmDate').value), now = goalSaved(g.id);
+  commit();
+  toast(!out && before < g.target && now >= g.target ? `You reached your ${g.name} goal!` : `${g.name}: ${money(now)} saved`, () => { Object.assign(d, { deleted: true, updatedAt: Date.now() }); commit(); });
+});
+
 /* budget rule dialog */
 let editRuleId = null;
 function openRule(id) {
@@ -1157,6 +1263,11 @@ document.addEventListener('click', e => {
   else if (act === 'add-shift') openShift(null, el.dataset.date);
   else if (act === 'bud-open') { budView = 'cur'; go('budget'); }
   else if (act === 'bud-view') { budView = el.dataset.v; render(); }
+  else if (act === 'goal-add') openGoal(null);
+  else if (act === 'goal-idea') { const g = GOAL_IDEAS[+el.dataset.i]; openGoal(null, { name: g[0], target: g[1] }); }
+  else if (act === 'goal-edit') openGoal(el.dataset.id);
+  else if (act === 'goal-money') openGoalMoney(el.dataset.id);
+  else if (act === 'dep-del') { const d = data.deposits.find(x => x.id === el.dataset.id); if (d) { Object.assign(d, { deleted: true, updatedAt: Date.now() }); persist(); queueSync(); goalHistory(); } }
   else if (act === 'rule-add') openRule(null);
   else if (act === 'rule-edit') openRule(el.dataset.id);
   else if (act === 'edit-bill') openBill(el.dataset.id);
@@ -1289,7 +1400,9 @@ function merge(a, b) {
     settings: (b.settings.updatedAt || 0) > (a.settings.updatedAt || 0) ? b.settings : a.settings,
     shifts: mergeList(a.shifts, b.shifts),
     bills: mergeList(a.bills, b.bills),
-    paychecks: mergeList(a.paychecks, b.paychecks)
+    paychecks: mergeList(a.paychecks, b.paychecks),
+    goals: mergeList(a.goals, b.goals),
+    deposits: mergeList(a.deposits, b.deposits)
   };
 }
 async function doSync(force) {
