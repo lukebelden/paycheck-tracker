@@ -63,7 +63,8 @@ New job and don't know your payday yet? Leave it. The card shows what you've ear
 1. Tap **Bills**.
 2. Tap a quick button (like **+ Netflix** or **+ Rent**), or **Add bill or subscription**.
 3. Enter the amount, how often it repeats and when it's next due.
-4. When you pay one, tap **Paid**. The due date moves to the next cycle.
+4. **Time to pay after the due date** is how long you have before it counts as overdue. Loans start with *until the next due date*, autopay with none, and everything else with 5 days. Change it to match the real terms, since some companies charge a late fee sooner.
+5. When you pay one, tap **Paid**. The due date moves to the next cycle.
 
 ### 6. Budget each paycheck
 
@@ -71,6 +72,7 @@ The **Budget** tab plans one paycheck at a time:
 
 1. **Bills first.** It sets aside every bill due by your next payday. If payday can land on a range of days, it plans for the last one. If your next check looks too small for its own bills, it holds some of this one back.
 2. **Then your rules.** It starts with the common **50/30/20** rule: 50% of your take-home pay for needs, 30% for wants, 20% for savings and extra debt payments. Bills come out of the needs share and subscriptions out of the wants share. You can switch to **80/20** or **70/20/10**, tap a rule to change it, or **Add a rule** of your own as a percent or a dollar amount.
+   The budget still sets money aside by the due date. If a paycheck comes up short, it lists the bills that can wait for the next one.
 3. **Left to spend** is what's still yours until next payday. If bills run over their share, savings keep theirs and spending shrinks first.
 
 Where the rules come from: [50/30/20 (Chase)](https://www.chase.com/personal/banking/education/budgeting-saving/50-20-30-budget-rule), [70/20/10 (NerdWallet)](https://www.nerdwallet.com/finance/learn/70-20-10-budget), [80/20 (SuperMoney)](https://www.supermoney.com/80-20-budget-rule).

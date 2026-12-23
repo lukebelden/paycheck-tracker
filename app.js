@@ -401,7 +401,21 @@ function advance(b, s) {
   }
 }
 const monthly = b => (+b.amount || 0) * (FREQ[b.freq] || FREQ.monthly).m;
-function dueText(s) {
+// Time to pay after the due date (b.grace): a number of days, or 'next' = any day before the next due date.
+// Bills with nothing chosen: autopay is charged on the day, loans run to the next due date, the rest get 5 days.
+const GRACE = [['0', 'None, pay by the due date'], ['3', '3 days'], ['5', '5 days'], ['7', '7 days'], ['10', '10 days'], ['15', '15 days'], ['next', 'Until the next due date']];
+const defaultGrace = (cat, auto) => auto ? '0' : cat === 'Loans & credit' ? 'next' : '5';
+const graceOf = b => b.grace === undefined || b.grace === null ? defaultGrace(b.category, b.autopay) : String(b.grace);
+function payBy(b, due) { // last day to pay; never runs into the next due date
+  const g = graceOf(b), cap = ymd(addDays(parse(advance(b, due)), -1)), d = g === 'next' ? cap : ymd(addDays(parse(due), +g || 0));
+  return d < cap ? d : cap;
+}
+function dueText(b) {
+  const s = b.next, by = payBy(b, s), left = daysUntil(by);
+  if (daysUntil(s) < 0 && left >= 0) return `Was due ${shortDate(s)} · <span class="due-soon">${left === 0 ? 'last day to pay' : `${left} day${left === 1 ? '' : 's'} left, pay by ${shortDate(by)}`}</span>`;
+  return dueDay(daysUntil(s) < 0 ? by : s) + (by > s && daysUntil(s) >= 0 ? ` · pay by ${shortDate(by)}` : '');
+}
+function dueDay(s) {
   const n = daysUntil(s);
   if (n < 0) return `<span class="due-late">${-n} day${n === -1 ? '' : 's'} overdue</span>`;
   if (n === 0) return '<span class="due-soon">Due today</span>';
@@ -412,7 +426,7 @@ function dueText(s) {
 function billRow(b, withPaid) {
   return `<li class="item" data-act="edit-bill" data-id="${esc(b.id)}" role="button" tabindex="0">
     <div class="grow"><b>${esc(b.name)}<span class="badge${b.type === 'subscription' ? ' sub' : ''}">${b.type === 'subscription' ? 'Sub' : 'Bill'}</span></b>
-    <small>${dueText(b.next)} · ${esc((FREQ[b.freq] || FREQ.monthly).label)}${b.autopay ? ' · Autopay' : ''}</small></div>
+    <small>${dueText(b)} · ${esc((FREQ[b.freq] || FREQ.monthly).label)}${b.autopay ? ' · Autopay' : ''}</small></div>
     <span class="amt out">${money(+b.amount || 0)}</span>
     ${withPaid ? `<button type="button" class="paid" data-act="paid" data-id="${esc(b.id)}">Paid</button>` : ''}
   </li>`;
@@ -472,7 +486,7 @@ function billsDue(after, to, paidSince) { // unpaid bills due after one day up t
   const out = [];
   for (const b of live(data.bills)) {
     if (paidSince) for (const h of b.history || []) if (h.date >= paidSince) out.push({ name: b.name, due: h.due, amount: +h.amount || 0, type: b.type, paid: true });
-    for (let d = b.next, i = 0; d && d <= to && i < 60; d = advance(b, d), i++) if (d > after) out.push({ name: b.name, due: d, amount: +b.amount || 0, type: b.type });
+    for (let d = b.next, i = 0; d && d <= to && i < 60; d = advance(b, d), i++) if (d > after) out.push({ name: b.name, due: d, by: payBy(b, d), amount: +b.amount || 0, type: b.type });
   }
   return out.sort((x, y) => x.due.localeCompare(y.due));
 }
@@ -664,6 +678,7 @@ function renderBudget() {
   const p = budgetPlan(j, budView);
   const isCur = p.hasCur && budView === 'cur', est = !p.c.paid || p.others.some(o => !o.paid), ap = est ? '≈ ' : '', short = p.left < 0;
   const unknown = jobs().filter(x => x.id !== j.id && !schedKnown(x) && +x.rate);
+  const wait = p.bills.filter(b => !b.paid && b.by > p.to); // short on money: bills whose time to pay runs past the next payday
   const parts = [['bills', Math.min(p.due, p.income)], ['hold', p.hold], ['save', p.save], ['spend', p.spend]];
   const line = (cls, name, sub, amt) => `<li class="bline"><i class="sw ${cls}"></i><div><b>${name}</b><small>${sub}</small></div><span class="amt">${amt}</span></li>`;
   $('tab-budget').innerHTML = `
@@ -674,6 +689,7 @@ function renderBudget() {
   </div>
   ${p.hasCur ? `<div class="seg">${[['cur', 'This paycheck'], ['next', 'Next paycheck']].map(([k, l]) => `<button type="button" class="${budView === k ? 'on' : ''}" aria-pressed="${budView === k}" data-act="bud-view" data-v="${k}">${l}</button>`).join('')}</div>` : ''}
   ${jobs().length > 1 ? `<label>Plan around paydays from <select id="budJob">${jobs().map(x => `<option value="${esc(x.id)}"${x.id === j.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
+  ${short && wait.length ? `<p class="empty need-box">These can wait for the paycheck after this one: ${wait.map(b => `${esc(b.name)} (${money(b.amount)}, pay by ${fmtDate(b.by)})`).join(', ')}.</p>` : ''}
   ${short && isCur ? '<p class="empty need-box">If you held money back from your last paycheck, this is what it was for. Your rules start again once bills are covered.</p>' : ''}
   <h2>Where it goes</h2>
   <div class="budbar" aria-hidden="true">${parts.filter(x => x[1] > 0).map(([k, v]) => `<span class="${k}" style="flex:${v}"></span>`).join('')}</div>
@@ -690,7 +706,7 @@ function renderBudget() {
   ${unknown.length ? `<p class="note">Not counted yet: ${unknown.map(x => esc(x.name)).join(', ')}. Its payday isn't known.</p>` : ''}
   ${rulesHtml}
   <h2>Bills this paycheck covers</h2>
-  ${p.bills.length ? `<ul class="blines">${p.bills.map(b => `<li class="bline"><div><b>${esc(b.name)}</b><small>${b.paid ? '✓ Paid' : (b.due < today() ? 'Overdue, was due ' : 'Due ') + fmtDate(b.due)}</small></div><span class="amt">${money(b.amount)}</span></li>`).join('')}</ul>`
+  ${p.bills.length ? `<ul class="blines">${p.bills.map(b => `<li class="bline"><div><b>${esc(b.name)}</b><small>${b.paid ? '✓ Paid' : (b.by < today() ? 'Overdue, was due ' : b.due < today() ? 'Was due ' : 'Due ') + fmtDate(b.due) + (b.by > b.due && b.by >= today() ? ', pay by ' + fmtDate(b.by) : '')}</small></div><span class="amt">${money(b.amount)}</span></li>`).join('')}</ul>`
     : `<p class="empty">No bills due by ${fmtDate(p.to)}. <button type="button" class="btn small" data-act="add-bill">Add a bill</button></p>`}`;
 }
 /* budget rule dialog */
@@ -1005,6 +1021,7 @@ $('payDlg').addEventListener('close', () => {
   }
   payEdit = null;
 });
+let graceTouched = false; // until you pick a time to pay, it follows the category and autopay
 function openBill(id, preset) {
   const b = id ? data.bills.find(x => x.id === id) : null;
   editBillId = b ? b.id : null;
@@ -1017,6 +1034,7 @@ function openBill(id, preset) {
   $('bNext').value = p.next || today();
   $('bCat').value = p.category || 'Other';
   $('bAuto').checked = !!p.autopay;
+  $('bGrace').value = graceOf(p); graceTouched = !!b && b.grace !== undefined;
   $('bNote').value = p.note || '';
   $('bDelete').hidden = !b;
   $('billDlg').showModal();
@@ -1029,7 +1047,7 @@ $('billDlg').addEventListener('close', () => {
     const next = $('bNext').value;
     const rec = {
       ...(old || {}), id: editBillId || uid(), name: $('bName').value.trim(), amount: +$('bAmount').value || 0,
-      type: $('bType').value, freq: $('bFreq').value, next, day: parse(next).getDate(), category: $('bCat').value,
+      type: $('bType').value, freq: $('bFreq').value, next, day: parse(next).getDate(), category: $('bCat').value, grace: $('bGrace').value,
       autopay: $('bAuto').checked, note: $('bNote').value.trim(), updatedAt: Date.now()
     };
     const i = data.bills.findIndex(x => x.id === rec.id);
@@ -1043,6 +1061,9 @@ $('billDlg').addEventListener('close', () => {
   }
 });
 $('bFreq').innerHTML = Object.entries(FREQ).map(([k, f]) => `<option value="${k}">${f.label}</option>`).join('');
+$('bGrace').innerHTML = GRACE.map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+$('bGrace').addEventListener('change', () => { graceTouched = true; });
+for (const id of ['bCat', 'bAuto']) $(id).addEventListener('change', () => { if (!graceTouched) $('bGrace').value = defaultGrace($('bCat').value, $('bAuto').checked); });
 $('bCat').innerHTML = CATS.map(c => `<option>${esc(c)}</option>`).join('');
 $('shiftForm').addEventListener('submit', e => {
   if (!e.submitter || e.submitter.value !== 'save') return;
