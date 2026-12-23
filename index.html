@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 <header class="top">
@@ -90,6 +90,7 @@
       <label>Next due <input type="date" id="bNext" required></label>
     </div>
     <label>Category <select id="bCat"></select></label>
+    <label>Time to pay after the due date <select id="bGrace"></select></label>
     <label class="check"><input type="checkbox" id="bAuto"> Autopay is on</label>
     <label>Note <input type="text" id="bNote" placeholder="Optional"></label>
     <div class="actions">
@@ -156,6 +157,6 @@
 </div>
 <div id="toast" role="status" hidden><span id="toastMsg"></span><button type="button" id="toastUndo">Undo</button></div>
 
-<script src="app.js?v=17"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
