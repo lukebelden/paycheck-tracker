@@ -465,6 +465,8 @@ select{appearance:none;-webkit-appearance:none;padding-right:34px;text-overflow:
 .hyear .fold .fold>.fold-body{padding:0 12px 12px}
 .hyear .fold .fold .fold{margin-top:0;border-radius:0;background:none;border-top:1px solid var(--line)}
 .hyear .fold .fold .fold>summary{padding-inline:2px}.hyear .fold .fold .fold>.fold-body{padding:0 2px 8px}
+.four{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.four span{display:block;font-size:13px;color:var(--muted)}.four b{font-size:clamp(18px,5.4vw,24px);font-weight:800;letter-spacing:-.01em}
+@media(min-width:900px){.four{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .histsum{padding:4px 0 6px}.histsum p{margin:8px 0 0;font-size:14px;color:var(--muted)}
 .amt .inc{color:var(--green)}.hyear .amt{text-align:right}
 @media(min-width:900px){.phoneonly{display:none}}

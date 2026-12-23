@@ -1137,11 +1137,10 @@ function histTotals(l) {
     saved: cents(sum(of('save').filter(x => !x.d.start), x => x.amount)) }; // money saved before the goal was added isn't a move
 }
 function histLine(t) {
-  return [t.paid && `${money(t.paid)} received`, t.bills && `${money(t.bills)} in bills`, t.saved && (t.saved > 0 ? `${money(t.saved)} saved` : `${money(-t.saved)} taken from savings`),
-    t.shifts && `${fmtH(t.hours)} worked`].filter(Boolean).join(' · ') || 'Savings you already had';
+  return [t.shifts && `${t.shifts} shift${t.shifts === 1 ? '' : 's'} worked, ${fmtH(t.hours)}`, t.paid && `${money(t.paid)} received`, t.bills && `${money(t.bills)} in bills`, t.saved && (t.saved > 0 ? `${money(t.saved)} saved` : `${money(-t.saved)} taken from savings`)].filter(Boolean).join(' · ') || 'Savings you already had';
 }
-const histSum = t => `<div class="histsum"><div class="three"><div><span>Received</span><b class="inc">${money(t.paid)}</b></div><div><span>Bills paid</span><b>${money(t.bills)}</b></div><div><span>Saved</span><b>${money(t.saved)}</b></div></div>
-    ${t.shifts ? `<p>${t.shifts} shift${t.shifts === 1 ? '' : 's'} · ${fmtHD(t.hours)} · ${money(t.gross)} before tax</p>` : ''}</div>`;
+const histSum = t => `<div class="histsum"><div class="four"><div><span>Shifts worked</span><b>${t.shifts}</b></div><div><span>Received</span><b class="inc">${money(t.paid)}</b></div><div><span>Bills paid</span><b>${money(t.bills)}</b></div><div><span>Saved</span><b>${money(t.saved)}</b></div></div>
+    ${t.shifts ? `<p>${fmtHD(t.hours)} worked · ${money(t.gross)} earned before tax</p>` : ''}</div>`;
 function histRow(x) {
   const row = (act, id, name, sub, amt) => `<li class="item${act ? '' : ' plain'}"${act ? ` data-act="${act}" data-id="${esc(id)}" role="button" tabindex="0"` : ''}><div class="grow"><b>${esc(name)}</b><small>${fmtDate(x.date)} · ${sub}</small></div><span class="amt">${amt}</span></li>`;
   if (x.kind === 'shift') return row('edit-shift', x.s.id, jobName(x.s.jobId) || 'Shift', `Shift${schedLabel(x.s) ? ' ' + schedLabel(x.s) : ''}`, `${fmtH(shiftHours(x.s))}<small>${money(shiftPay(x.s))} earned</small>`);
@@ -1169,12 +1168,12 @@ function renderHistory() {
   const noHours = live(data.shifts).filter(s => !hasActual(s) && s.date < cut).length, owed = live(data.bills).filter(b => b.next < cut).length;
   const checks = sum(jobs(), j => pastRows(j).filter(r => !r.pd && lateDay(j, r.c) < cut).length), n = (k, one, many) => k ? `${k} ${k === 1 ? one : many}` : '';
   const open = [n(noHours, 'shift without actual hours', 'shifts without actual hours'), n(checks, 'check you haven\'t confirmed', 'checks you haven\'t confirmed'), n(owed, 'unpaid bill', 'unpaid bills')].filter(Boolean).join(', ');
-  const so = k => last.startsWith(k) ? ` through ${shortDate(last)}` : '';
+  const so = k => last.startsWith(k) ? `Through ${shortDate(last)}` : '';
   $('tab-history').innerHTML = `<div class="histhead"><h2>History</h2><button type="button" class="btn small ghost" data-act="hist-set">Change time</button></div>
   <p class="note">Finished things from more than ${histAge()} ago. Tap one to see or fix it.</p>
   ${open ? `<p class="empty need-box">Still open, so not in here yet: ${open}.</p>` : ''}
-  ${all.length ? histGroups(all, d => d.slice(0, 4)).map(([y, yl]) => `<div class="hyear">${fold('h-' + y, y, so(y).trim().replace('t', 'T'), `${histSum(histTotals(yl))}
-    ${histGroups(yl, d => d.slice(0, 7)).map(([m, ml]) => fold('h-' + m, fmtDate(m + '-01', { month: 'long' }), histLine(histTotals(ml)) + so(m),
+  ${all.length ? histGroups(all, d => d.slice(0, 4)).map(([y, yl]) => `<div class="hyear">${fold('h-' + y, y, so(y), `${histSum(histTotals(yl))}
+    ${histGroups(yl, d => d.slice(0, 7)).map(([m, ml]) => fold('h-' + m, fmtDate(m + '-01', { month: 'long' }), histLine(histTotals(ml)) + (so(m) && ` · ${so(m)}`),
       histGroups(ml, wk).map(([w, wl]) => fold(`h-${m}/${w}`, histWeekLabel(w, m), histLine(histTotals(wl)), `<ul class="list">${wl.map(histRow).join('')}</ul>`)).join(''))).join('')}`)}</div>`).join('')
     : `<p class="empty">Nothing here yet. Shifts, paychecks, paid bills and savings show up once they're more than ${histAge()} old.</p>`}`;
 }

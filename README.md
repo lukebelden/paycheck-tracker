@@ -85,7 +85,7 @@ With more than one job, pick whose paydays to plan around. Checks from your othe
 
 ### 7. Look back at past weeks
 
-**History** (Home on phones, sidebar on computers) works like a bank statement. Finished shifts, confirmed paychecks, paid bills and savings moves go there once they're more than a week old, grouped by **year**, then **month**, then **week**, with totals for each. Tap an entry to see or fix it.
+**History** (Home on phones, sidebar on computers) works like a bank statement. Finished shifts, confirmed paychecks, paid bills and savings moves go there once they're more than a week old, grouped by **year**, then **month**, then **week**, with the shifts you worked and money totals for each. Tap an entry to see or fix it.
 
 - Change the wait in **Settings → History**: 1 week, 2 weeks, 30 days or 90 days.
 - Nothing is deleted, and totals and paycheck estimates stay the same.
