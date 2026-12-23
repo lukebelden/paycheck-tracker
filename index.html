@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=18">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
 <header class="top">
@@ -102,6 +102,43 @@
   </form>
 </dialog>
 
+<dialog id="goalDlg">
+  <form method="dialog" id="goalForm">
+    <h2 id="goalTitle">Add a goal</h2>
+    <label>What are you saving for? <input type="text" id="gName" placeholder="e.g. Emergency fund"></label>
+    <label>How much do you want to save? ($) <input type="number" id="gTarget" min="0" step="0.01" inputmode="decimal"></label>
+    <label id="gStartRow">Already saved ($, optional) <input type="number" id="gStart" min="0" step="0.01" inputmode="decimal"></label>
+    <label>Reach it by (optional) <input type="date" id="gBy"></label>
+    <p class="calc warn" id="gMsg" role="alert"></p>
+    <div id="gHistory"></div>
+    <div class="actions">
+      <button value="delete" id="gDelete" class="btn danger" formnovalidate>Delete</button>
+      <span></span>
+      <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
+      <button value="save" class="btn">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="goalMoneyDlg">
+  <form method="dialog" id="goalMoneyForm">
+    <h2 id="gmTitle">Goal</h2>
+    <p class="note" id="gmHint"></p>
+    <label>What did you do? <select id="gmKind"><option value="in">Put money in</option><option value="out">Took money out</option></select></label>
+    <div class="two">
+      <label>Amount ($) <input type="number" id="gmAmount" min="0" step="0.01" inputmode="decimal"></label>
+      <label>Date <input type="date" id="gmDate"></label>
+    </div>
+    <p class="calc warn" id="gmMsg" role="alert"></p>
+    <div class="actions">
+      <span></span>
+      <span></span>
+      <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
+      <button value="save" class="btn">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="ruleDlg">
   <form method="dialog" id="ruleForm">
     <h2 id="ruleTitle">Add a rule</h2>
@@ -157,6 +194,6 @@
 </div>
 <div id="toast" role="status" hidden><span id="toastMsg"></span><button type="button" id="toastUndo">Undo</button></div>
 
-<script src="app.js?v=18"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>

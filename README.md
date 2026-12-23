@@ -77,6 +77,8 @@ The **Budget** tab plans one paycheck at a time:
 
 Where the rules come from: [50/30/20 (Chase)](https://www.chase.com/personal/banking/education/budgeting-saving/50-20-30-budget-rule), [70/20/10 (NerdWallet)](https://www.nerdwallet.com/finance/learn/70-20-10-budget), [80/20 (SuperMoney)](https://www.supermoney.com/80-20-budget-rule).
 
+**Savings goals:** tap **+ Emergency fund** or **Add a goal**, then enter how much you want to save and, if you like, a date. After you move money to savings in your bank's app, tap **Add or take out money** to update the total. The list shows how much of this paycheck's savings is still to put away.
+
 Once you press **I got paid**, the budget uses your real take-home. Until then it uses the estimate, marked with ≈. Weeks with nothing on your schedule yet count as your usual hours. The app only does the math: it doesn't move money or track purchases.
 
 With more than one job, pick whose paydays to plan around. Checks from your other jobs that land in between are added in.
