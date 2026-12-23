@@ -117,6 +117,8 @@ It's an estimate for a single filer using the standard deduction, based on your 
 
 **Settings → Sign-in and demo → Turn on.** The app then asks for your passcode when it opens and after 5 minutes in the background. Your data on the device and your synced Gist copy are encrypted with it (AES-256), so even someone with the Gist link can't read them. Set the **same passcode** on each device. If you forget it, the data can't be recovered, so download a backup first.
 
+**Remember this device:** tick it on the lock screen (or press **Remember this device** in Settings) and that phone or computer opens without the passcode. Each device chooses for itself. Anyone who can open that device can then open the app. **Lock now and forget this device** or **Stop remembering** turns it off.
+
 ### Light or dark
 
 **Settings → Look**: pick **Light**, **Dark**, or **Automatic** to follow your phone or computer. Each device remembers its own choice.

@@ -481,3 +481,6 @@ select{appearance:none;-webkit-appearance:none;padding-right:34px;text-overflow:
 .lock-card .btn{min-height:52px;font-size:17px}
 .lock-card .status{margin:0}.lock-card .status:empty{display:none}
 .forgot{justify-self:center;min-height:44px;padding:0 16px;border:0;background:none;color:var(--gold);font-weight:600;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+.lock-card label.remember{display:flex;justify-content:center;align-items:center;gap:10px;margin:0;font-size:16px}
+.lock-card label.remember input{width:22px;height:22px;min-height:22px;padding:0;border:0;letter-spacing:0;accent-color:var(--brand)}
+.lock-card .remember-note{margin:-10px 0 0;font-size:13px;color:var(--muted)}

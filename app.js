@@ -176,6 +176,21 @@ async function decryptJSON(box, key) {
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, key, unb64(box.ct));
   return JSON.parse(new TextDecoder().decode(pt));
 }
+/* "Remember this device": the unlock key (never the passcode) is kept in this browser's IndexedDB as a
+   non-extractable CryptoKey, so the page can use it but can't read it out. Each device chooses for itself. */
+let remembered = false;
+function keyStore(mode, fn) {
+  return new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error('no IndexedDB'));
+    const o = indexedDB.open('pt-keys', 1);
+    o.onupgradeneeded = () => o.result.createObjectStore('k');
+    o.onerror = () => rej(o.error);
+    o.onsuccess = () => { const db = o.result, tx = db.transaction('k', mode), r = fn(tx.objectStore('k')); tx.oncomplete = () => { db.close(); res(r && r.result); }; tx.onerror = () => { db.close(); rej(tx.error); }; };
+  });
+}
+const rememberKey = (key, salt) => keyStore('readwrite', st => st.put({ key, salt }, 'remember')).then(() => { remembered = true; });
+const forgetKey = () => { remembered = false; return keyStore('readwrite', st => st.delete('remember')).catch(() => { }); };
+const savedKey = () => keyStore('readonly', st => st.get('remember')).catch(() => null);
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(dataKey()));
@@ -1308,7 +1323,7 @@ function renderSettings() {
       <div class="row-btns"><button type="button" class="btn" data-act="sync-on">Connect</button></div>
       <p class="status" id="syncStatus">${esc(syncMsg)}</p>`}
   `)}
-  ${fold('lock', 'Sign-in and demo', demo ? 'You are in the demo' : lockMeta ? 'Passcode is on' : 'Passcode is off', `${lockPanel()}
+  ${fold('lock', 'Sign-in and demo', demo ? 'You are in the demo' : lockMeta ? (remembered ? 'Passcode is on · this device is remembered' : 'Passcode is on') : 'Passcode is off', `${lockPanel()}
     <h3 class="sub">Demo</h3>
     <p>${demo ? 'Everything here is made up. Your real data is untouched.' : `Look around with made-up jobs, shifts and bills. Your real data is kept aside.${lockMeta ? ' You can also open it from the lock screen.' : ''}`}</p>
     <div class="row-btns">${demo ? '<button type="button" class="btn" data-act="demo-off">Exit demo</button><button type="button" class="btn ghost" data-act="demo-reset">Reset demo data</button>' : '<button type="button" class="btn ghost" data-act="demo-on">Try the demo</button>'}</div>`)}
@@ -1642,7 +1657,9 @@ document.addEventListener('click', e => {
   else if (act === 'export') exportData();
   else if (act === 'lock-on') lockOn();
   else if (act === 'lock-off') lockOff();
-  else if (act === 'lock-now') location.reload();
+  else if (act === 'lock-now') forgetKey().then(() => location.reload());
+  else if (act === 'lock-forget') forgetKey().then(() => { render(); toast('This device will ask for the passcode again'); });
+  else if (act === 'lock-remember' && cryptoKey && lockMeta) rememberKey(cryptoKey, lockMeta.salt).then(() => { render(); toast('This device will stay unlocked'); }).catch(() => toast("This browser can't remember the device"));
   else if (act === 'sync-replace') { if (confirm('Replace the locked synced copy with the data on this device? The old synced copy will be overwritten.')) { sync.remoteSalt = null; saveSync(); doSync('replace'); } }
   else if (act === 'demo-on') setDemo(true);
   else if (act === 'demo-off') setDemo(false);
@@ -1813,25 +1830,37 @@ function showLock(msg) {
   $('lockScreen').hidden = false; $('lockMsg').textContent = msg || '';
   setTimeout(() => $('lockIn').focus(), 50);
 }
+async function openWith(key) { // throws if the key doesn't open this device's data
+  const box = JSON.parse(localStorage.getItem(KEY));
+  const mine = isBox(box) ? normalize(await decryptJSON(box, key)) : (box ? normalize(box) : defaults());
+  if (demo) return false; // the demo was opened while this was unlocking
+  data = mine;
+  cryptoKey = key; locked = false; $('lockIn').value = '';
+  $('lockScreen').hidden = true; showDay();
+  persist(); render(); setSyncUI(); if (sync.token) doSync();
+  return true;
+}
 async function unlock() {
   const pass = $('lockIn').value; if (!pass) return;
   $('lockMsg').textContent = 'Unlocking…';
-  try {
-    const key = await deriveKey(pass, lockMeta.salt);
-    const box = JSON.parse(localStorage.getItem(KEY));
-    const mine = isBox(box) ? normalize(await decryptJSON(box, key)) : (box ? normalize(box) : defaults());
-    if (demo) return; // the demo was opened while this was unlocking
-    data = mine;
-    cryptoKey = key; locked = false; $('lockIn').value = '';
-    $('lockScreen').hidden = true; showDay();
-    persist(); render(); setSyncUI(); if (sync.token) doSync();
-  } catch (e) { $('lockMsg').textContent = 'Wrong passcode. Try again.'; $('lockIn').select(); }
+  let key;
+  try { key = await deriveKey(pass, lockMeta.salt); if (!await openWith(key)) return; }
+  catch (e) { $('lockMsg').textContent = 'Wrong passcode. Try again.'; $('lockIn').select(); return; }
+  if ($('lockRemember').checked) rememberKey(key, lockMeta.salt).then(() => { render(); toast('This device will stay unlocked'); }).catch(() => toast("This browser can't remember the device"));
+}
+async function tryRemembered() { // opens without the passcode on a remembered device
+  const r = await savedKey();
+  if (r && r.key && lockMeta && r.salt === lockMeta.salt) {
+    try { remembered = true; if (await openWith(r.key)) return; } catch (e) { }
+    await forgetKey(); // the passcode changed on another device: ask again
+  } else if (r) await forgetKey();
+  if (locked) showLock();
 }
 $('lockForm').addEventListener('submit', e => { e.preventDefault(); unlock(); });
 $('lockForgot').addEventListener('click', () => {
   if (!confirm('Erase the locked data on this device and start over? Without the passcode it can never be opened again. A backup file you downloaded earlier can still be restored.')) return;
   try { localStorage.removeItem(KEY); localStorage.removeItem(LOCK_KEY); } catch (e) { }
-  location.reload();
+  forgetKey().then(() => location.reload());
 });
 async function lockOn() {
   const a = $('lockNew').value, b = $('lockNew2').value;
@@ -1839,21 +1868,22 @@ async function lockOn() {
   if (a !== b) { $('lockStatus').textContent = "The two passcodes don't match."; return; }
   $('lockStatus').textContent = 'Turning on…';
   const salt = sync.remoteSalt || b64(crypto.getRandomValues(new Uint8Array(16))); // match the synced copy if it's already locked
-  cryptoKey = await deriveKey(a, salt); lockMeta = { salt };
+  cryptoKey = await deriveKey(a, salt); lockMeta = { salt }; await forgetKey();
   try { localStorage.setItem(LOCK_KEY, JSON.stringify(lockMeta)); } catch (e) { }
   persist(); render(); toast('Passcode lock is on'); if (sync.token) doSync();
 }
 function lockOff() {
   if (!confirm('Turn off the passcode lock? Your data on this device and in the synced copy will no longer be encrypted.')) return;
-  lockMeta = null; cryptoKey = null; sync.remoteSalt = null; saveSync();
+  lockMeta = null; cryptoKey = null; sync.remoteSalt = null; saveSync(); forgetKey();
   try { localStorage.removeItem(LOCK_KEY); } catch (e) { }
   persist(); render(); toast('Passcode lock is off'); if (sync.token) doSync();
 }
 function lockPanel() {
   if (demo) return '<p class="note">Exit the demo to set up the passcode.</p>';
   return lockMeta ? `
-    <p><b>On.</b> The app asks for your passcode each time it opens, and after 5 minutes in the background. Your data on this device and your synced copy are encrypted.</p>
-    <div class="row-btns"><button type="button" class="btn" data-act="lock-now">Lock now</button><button type="button" class="btn ghost" data-act="lock-off">Turn off</button></div>`
+    <p><b>On.</b> ${remembered ? '<b>This device is remembered:</b> it opens without the passcode. Anyone who can open this phone or computer can open the app.' : 'The app asks for your passcode each time it opens, and after 5 minutes in the background.'} Your data on this device and your synced copy are encrypted.</p>
+    <div class="row-btns"><button type="button" class="btn" data-act="lock-now">Lock now${remembered ? ' and forget this device' : ''}</button>${remembered ? '<button type="button" class="btn ghost" data-act="lock-forget">Stop remembering</button>' : '<button type="button" class="btn ghost" data-act="lock-remember">Remember this device</button>'}<button type="button" class="btn ghost" data-act="lock-off">Turn off</button></div>
+    <p class="note">Remembering is set on each device separately. The passcode itself is never saved, and your synced copy stays encrypted either way.</p>`
   : `
     <p>Ask for a passcode when the app opens, and encrypt your data on this device and in your synced copy.${sync.remoteSalt ? ' <b>Your synced copy is already locked: enter the same passcode you used on your other device.</b>' : ''}</p>
     <div class="two"><label>Passcode <input type="password" id="lockNew" autocomplete="new-password"></label>
@@ -1865,7 +1895,7 @@ function lockPanel() {
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') hiddenAt = Date.now();
-  else if (lockMeta && !locked && !demo && hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) location.reload(); // auto-lock
+  else if (lockMeta && !locked && !demo && !remembered && hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) location.reload(); // auto-lock
 });
 
 /* ---------- start ---------- */
@@ -1874,6 +1904,6 @@ fromHash();
 $('demoBar').hidden = !demo;
 render();
 setSyncUI();
-if (locked) showLock(); else if (sync.token) doSync();
+if (locked) tryRemembered(); else if (sync.token) doSync();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => { });
 })();
