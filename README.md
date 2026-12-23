@@ -38,7 +38,7 @@ Each shift has two parts:
 - **Schedule**: the start and end time you're scheduled for (for example 9:00 am – 5:00 pm).
 - **Actual time worked**: the real hours and minutes you worked that day (for example 7 h 45 m). You add it after the shift.
 
-1. Tap **Schedule**, then **Fill usual week** to add your usual week, or tap **+** next to a day to add one shift.
+1. Tap **Schedule**, then **Fill usual week** to add your usual week, or tap **+** next to a day to add one shift. The big **+** in the bottom bar adds a shift, bill, paycheck or goal from anywhere.
 2. After you work, type the total into the **Actual** box under that shift and press **Save**. The box shows up on today's shift and any earlier one that's missing its actual time, on both the Schedule and Jobs tabs. Home also asks "How long did you work?" once a shift is over. Or tap the shift and enter your **actual time**, either as decimal hours like your timecard (7.70) or as hours and minutes (7 h 42 m). Totals show both, for example 7h 42m (7.70). If it matched the schedule exactly, tap **Same as scheduled**.
 - **Overnight shifts:** enter the times as they are, for example 10:00 PM to 6:30 AM. The shift stays on the day it starts and shows "(next day)". If a shift comes out longer than 16 hours, the app warns you to check AM and PM.
 - **Same as last week** (in the shift form) copies the times from the same day last week. **Copy last week** (on the Schedule tab) copies the whole week into empty days. If there's nothing to copy, it tells you.
@@ -106,7 +106,7 @@ It's an estimate for a single filer using the standard deduction, based on your 
 
 ### Lock it with a passcode (optional)
 
-**Settings → Passcode lock → Turn on.** The app then asks for your passcode when it opens and after 5 minutes in the background. Your data on the device and your synced Gist copy are encrypted with it (AES-256), so even someone with the Gist link can't read them. Set the **same passcode** on each device. If you forget it, the data can't be recovered, so download a backup first.
+**Settings → Sign-in and demo → Turn on.** The app then asks for your passcode when it opens and after 5 minutes in the background. Your data on the device and your synced Gist copy are encrypted with it (AES-256), so even someone with the Gist link can't read them. Set the **same passcode** on each device. If you forget it, the data can't be recovered, so download a backup first.
 
 ### Light or dark
 
@@ -116,7 +116,7 @@ If your device is set to reduce motion, the app skips its animations.
 
 ### Try it with fake data
 
-**Settings → Demo mode → Start demo mode** fills the app with made-up jobs, shifts and bills. Demo data is kept separate and never syncs. Tap **Exit demo** to get your real data back.
+Tap **Try the demo** where you sign in: on the passcode screen, on the welcome screen before you add a job, or in **Settings → Sign-in and demo**. It fills the app with made-up jobs, shifts and bills. Demo data is kept separate and never syncs, and your real data stays locked. Tap **Exit demo** to get back. If you use a passcode, the app asks for it again.
 
 ---
 
@@ -126,10 +126,10 @@ If your device is set to reduce motion, the app skips its animations.
 |---|---|
 | **Home** | Your next paycheck, what's left to spend, this week's hours and pay, anything that needs you ("To do"), a two-week calendar of shifts, bills and paydays, your next shifts and bills, and a usual month |
 | **Schedule** | One week at a time, with the hours and pay you logged each day |
-| **Jobs** | A tab for each job: its schedule, total time worked, pay earned and more |
+| **Jobs** (button at the top on phones, sidebar on computers) | A tab for each job: its schedule, total time worked, pay earned and more |
 | **Bills** | All bills and subscriptions by due date, monthly and yearly totals, spending by category |
 | **Budget** | Each paycheck split into bills, saving and spending, and the rules that split it |
-| **Settings** (sliders button, top right) | Jobs, taxes (take-home estimate), first day of the week, sync, demo mode, backup and restore |
+| **Settings** (sliders button, top right) | Jobs, taxes (take-home estimate), first day of the week, sync, passcode and demo, backup and restore |
 
 ---
 
