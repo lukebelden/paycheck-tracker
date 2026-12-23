@@ -271,15 +271,25 @@ const rangeText = c => `${fmtDate(c.a, { month: 'short', day: 'numeric' })} – 
 // The pay schedule is known once the job has a pay period end date (set by hand or by the first confirmed check).
 const schedKnown = j => !!j.periodEnd || !(payF(j) === 'weekly' || payF(j) === 'biweekly');
 const jobChecks = j => live(data.paychecks || []).filter(p => p.jobId === j.id).sort((x, y) => (x.date || '').localeCompare(y.date || ''));
-const paidFor = (j, c) => jobChecks(j).find(p => p.b && p.b === c.b);
+const paidFor = (j, c) => { // the confirmed check for a pay period: same period end, or paid within that payday's range
+  const [x, y] = payRange(j, c.pay), l = jobChecks(j);
+  return l.find(p => p.b && p.b === c.b) || l.find(p => p.date >= ymd(addDays(parse(x), -2)) && p.date <= ymd(addDays(parse(y), 2)));
+};
 const shortDate = s => fmtDate(s, { month: 'short', day: 'numeric' });
 function unpaidSoFar(j) { // shifts worked after the last confirmed paycheck's period
   const last = jobChecks(j).reduce((m, p) => { const e = p.b || ymd(addDays(parse(p.date), -(+j.payLag || 0))); return e > m ? e : m; }, ''); // no dates entered: guess from the pay day
   const ss = jobShifts(j).filter(s => s.date > last && s.date <= today()), g = sum(ss, shiftPay);
   return { hours: sum(ss, shiftHours), gross: g, net: checkNet(g, j), count: ss.length, logged: ss.filter(hasActual).length, from: ss.length ? ss.map(s => s.date).sort()[0] : '' };
 }
+// Take-home for a set of shifts: confirmed paychecks count as what you really got, the rest is estimated.
+function yearTakeHome(j, ss) {
+  const y = today().slice(0, 4), got = jobChecks(j).filter(p => (p.date || '').startsWith(y));
+  const covered = s => got.some(p => p.a && p.b && s.date >= p.a && s.date <= p.b);
+  return sum(got, p => +p.amount || 0) + net(sum(ss.filter(s => !covered(s)), shiftPay));
+}
 function checkCard(j, c, title) {
   const [rx, ry] = payRange(j, c.pay), d = daysUntil(rx), paid = paidFor(j, c), name = jobs().length > 1 ? ' · ' + esc(j.name) : '';
+  if (paid && paid.a && paid.b) c = paycheck(j, [paid.a, paid.b]); // the dates you entered from your pay stub
   if (paid) return `<div class="check paidcheck">
     <div class="check-top"><span>Paid${name}</span><b>${fmtDate(paid.date)}</b></div>
     <div class="check-amt"><b>${money(paid.amount)}</b><small>you got paid · estimate was ≈ ${money(taxOn() ? c.net : c.gross)}</small></div>
@@ -324,10 +334,10 @@ function pastChecks(j) { // table: confirmed checks, plus past paydays (on the k
   for (const pd of jobChecks(j)) if (!seen.has(pd.id)) rows.push({ pd, c: pd.a && pd.b ? paycheck(j, [pd.a, pd.b]) : null });
   rows.sort((x, y) => ((y.pd ? y.pd.date : y.c.pay) || '').localeCompare((x.pd ? x.pd.date : x.c.pay) || ''));
   if (!rows.length) return '';
-  return `<table class="tax checks"><thead><tr><th>Payday</th><th>Hours</th><th>${taxOn() ? 'Est. take-home' : 'Est. pay'}</th><th>Status</th></tr></thead><tbody>${rows.slice(0, 8).map(({ c, pd }) => `<tr>
+  return `<table class="tax checks"><thead><tr><th>Payday</th><th>Hours</th><th>Take-home</th><th>Status</th></tr></thead><tbody>${rows.slice(0, 8).map(({ c, pd }) => `<tr>
     <td>${shortDate(pd ? pd.date : c.pay)}<small>${pd && pd.a && pd.b ? `${shortDate(pd.a)} – ${shortDate(pd.b)}` : c ? rangeText(c) : 'no pay period entered'}</small></td>
-    <td>${c ? fmtHD(c.hours) : '—'}</td><td>${c ? '≈ ' + money(taxOn() ? c.net : c.gross) : '—'}</td>
-    <td>${pd ? `<button type="button" class="linkbtn paid-tag" data-act="pay-edit" data-id="${esc(pd.id)}">Paid ${money(pd.amount)}</button>`
+    <td>${c ? fmtHD(c.hours) : '—'}</td><td>${pd ? `<b>${money(pd.amount)}</b>${c ? `<small>estimate was ≈ ${money(taxOn() ? c.net : c.gross)}</small>` : ''}` : c ? `≈ ${money(taxOn() ? c.net : c.gross)}<small>estimate</small>` : '—'}</td>
+    <td>${pd ? `<button type="button" class="linkbtn paid-tag" data-act="pay-edit" data-id="${esc(pd.id)}">✓ Paid</button>`
       : `<button type="button" class="btn small" data-act="pay-confirm" data-job="${esc(j.id)}" data-a="${c.a}" data-b="${c.b}" data-pay="${c.pay}">Not confirmed · I got paid</button>`}</td></tr>`).join('')}</tbody></table>`;
 }
 
@@ -557,7 +567,7 @@ function renderJobs() {
   <div class="stats">
     <div class="stat"><span>Shifts worked</span><b>${worked.length}</b><small>all time</small></div>
     <div class="stat"><span>Average shift</span><b>${worked.length ? fmtH(wh / worked.length) : '–'}</b><small>actual time</small></div>
-    <div class="stat"><span>This year</span><b>${fmtH(sum(yr, shiftHours))}</b><small>${money(sum(yr, shiftPay))}${taxOn() ? `, ~${money(net(sum(yr, shiftPay)))} take-home` : ''}</small></div>
+    <div class="stat"><span>This year</span><b>${fmtH(sum(yr, shiftHours))}</b><small>${money(sum(yr, shiftPay))}${taxOn() || jobChecks(j).length ? `, ~${money(yearTakeHome(j, yr))} take-home` : ''}</small></div>
   </div>
   ${missing.length ? `<h2>Needs actual hours</h2><ul class="list">${missing.map(s => row(s, `<span class="due-soon">Add actual hours</span>`)).join('')}</ul>` : ''}
   <h2>Paychecks</h2>
@@ -766,7 +776,8 @@ $('payDlg').addEventListener('close', () => {
       rec.b = ymd(addDays(parse(rec.date), -(+j.payLag || 0))); rec.a = ymd(addDays(parse(rec.b), payF(j) === 'weekly' ? -6 : -13));
       msg += ` (pay period guessed: ${shortDate(rec.a)} – ${shortDate(rec.b)}, fix it in Edit job if your pay stub differs)`;
     }
-    if (!schedKnown(j) && rec.b) { // first check with dates: it sets the pay schedule
+    const first = jobChecks(j)[0];
+    if (rec.b && (!schedKnown(j) || (first && first.id === rec.id && (payF(j) === 'weekly' || payF(j) === 'biweekly')))) { // your first check sets (or, when edited, fixes) the pay schedule
       j.periodEnd = rec.b; j.payLag = Math.max(0, Math.min(31, daysUntil(rec.date) - daysUntil(rec.b)));
       S().updatedAt = Date.now();
       msg += `. Next payday: ${fmtDate(payday(j, periodFor(j, ymd(addDays(parse(rec.b), 1)))[1]))}`;
