@@ -125,7 +125,7 @@ Tap **Try the demo** where you sign in: on the passcode screen, on the welcome s
 | Screen | What you see |
 |---|---|
 | **Home** | Your next paycheck, what's left to spend, this week's hours and pay, anything that needs you ("To do"), a two-week calendar of shifts, bills and paydays, your next shifts and bills, and a usual month |
-| **Schedule** | One week at a time, with the hours and pay you logged each day |
+| **Schedule** | A **Week** / **Month** switch. Week lists each day with the hours and pay you logged. Month is a full calendar of shifts, bills due and paydays: tap a day to see its shifts or add one |
 | **Jobs** (button at the top on phones, sidebar on computers) | A tab for each job: its schedule, total time worked, pay earned and more |
 | **Bills** | All bills and subscriptions by due date, monthly and yearly totals, spending by category |
 | **Budget** | Each paycheck split into bills, saving and spending, and the rules that split it |
