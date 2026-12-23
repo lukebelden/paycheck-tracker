@@ -551,6 +551,71 @@ function render() {
   else if (tab === 'bills') renderBills();
   else if (tab === 'budget') renderBudget();
   else renderSettings();
+  const entering = tab !== lastTab; lastTab = tab;
+  const at = [...document.querySelectorAll('.tabs button')].findIndex(b => b.dataset.tab === tab), bar = document.querySelector('.tabs');
+  bar.classList.toggle('none', at < 0); if (at >= 0) bar.style.setProperty('--t', at);
+  $('tab-' + tab).classList.toggle('enter', entering); // sections slide in when you open a tab, not every time it redraws
+  if (!locked) moveNumbers($('tab-' + tab), entering);
+}
+
+/* ---------- light or dark (kept on this device only, not synced) ---------- */
+const THEMES = { auto: 'Automatic', light: 'Light', dark: 'Dark' }, THEME_KEY = 'pt-theme';
+let theme = 'auto';
+try { const v = localStorage.getItem(THEME_KEY); if (THEMES[v]) theme = v; } catch (e) { }
+function applyTheme() { document.documentElement.style.colorScheme = theme === 'auto' ? '' : theme; }
+function setTheme(v) {
+  if (!THEMES[v]) return;
+  theme = v; try { localStorage.setItem(THEME_KEY, v); } catch (e) { }
+  applyTheme(); render();
+}
+applyTheme();
+
+/* ---------- motion (all of it is off when the device asks for reduced motion) ---------- */
+let lastTab = '';
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const seen = {}; // last amounts and bar lengths on screen, so a change moves from the old value to the new one
+function moveNumbers(root, entering) {
+  root.querySelectorAll('.hero .big:not(.words), .tile b, .ring b').forEach((el, i) => {
+    const m = el.textContent.match(/^(.*?\$)([\d,]+\.\d\d)$/); if (!m) return;
+    const key = `${tab}#${i}`, to = +m[2].replace(/,/g, ''), from = entering ? 0 : seen[key] ?? to;
+    seen[key] = to;
+    if (calm.matches || from === to) return;
+    const end = el.textContent, t0 = performance.now(), ms = 650;
+    const step = now => {
+      const k = Math.min(1, Math.max(0, (now - t0) / ms)), e = 1 - (1 - k) ** 3;
+      el.textContent = k < 1 ? m[1].slice(0, -1) + money(from + (to - from) * e) : end;
+      if (k < 1 && el.isConnected) requestAnimationFrame(step);
+    };
+    step(t0); requestAnimationFrame(step);
+  });
+  root.querySelectorAll('.gbar span, .bar span, .track span').forEach((el, i) => {
+    const row = el.closest('[data-id]'), key = `${tab}|${row ? row.dataset.id : i}`, to = el.style.width, from = entering ? '0%' : seen[key] ?? to;
+    seen[key] = to;
+    if (!calm.matches && from !== to) el.animate([{ width: from }, { width: to }], { duration: 700, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  });
+}
+const NOTE = '<svg viewBox="0 0 46 26"><rect width="46" height="26" rx="4" fill="#35e878"/><rect x="4" y="4" width="38" height="18" rx="3" fill="#0b8f58"/><circle cx="23" cy="13" r="5" fill="#7af27c"/></svg>';
+const COIN = '<svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="13" fill="#ffd527"/><circle cx="13" cy="13" r="9" fill="#f79a00"/></svg>';
+function cashRain() { // payday, or a savings goal reached
+  if (calm.matches) return;
+  const box = document.createElement('div'); box.className = 'rain'; box.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 28; i++) {
+    const el = document.createElement('i'), coin = i % 3 === 0, r = Math.random;
+    el.innerHTML = coin ? COIN : NOTE; el.style.left = r() * 100 + '%'; el.style.width = (coin ? 24 : 44) + r() * 12 + 'px';
+    const x = r() * 120 - 60, a = r() * 360;
+    el.animate([{ transform: `translate(0,-60px) rotate(${a}deg)` }, { transform: `translate(${x}px,${innerHeight + 80}px) rotate(${a + r() * 540 - 270}deg) rotateX(${coin ? 0 : 540}deg)` }],
+      { duration: 1700 + r() * 1100, delay: r() * 600, easing: 'cubic-bezier(.35,.1,.7,1)', fill: 'both' });
+    box.append(el);
+  }
+  document.body.append(box); setTimeout(() => box.remove(), 3500);
+}
+function ring(parts, label, amount) { // where one paycheck goes
+  const all = sum(parts, x => x[1]); if (!(all > 0)) return '';
+  let at = 0; const on = parts.filter(x => x[1] > 0), gap = on.length > 1 ? 1 : 0;
+  return `<div class="ring"><svg viewBox="0 0 120 120" aria-hidden="true">${on.map(([k, v]) => {
+    const len = v / all * 100, from = at; at += len;
+    return `<circle class="${k}" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="${Math.max(.6, len - gap)} 100" stroke-dashoffset="${-from}"/>`;
+  }).join('')}</svg><div><span>${label}</span><b>${amount}</b></div></div>`;
 }
 
 // A section that stays folded until you tap it. Remembers what's open while the screen redraws.
@@ -597,6 +662,20 @@ function heroCheck(x) {
     ${d <= 3 ? confirmBtn(x.j, x.c, 'light') : ''}</div>`;
 }
 
+function twoWeeks() { // this week and next: which days have a shift, a bill or a payday
+  const ws = weekOf(new Date()), t = today(), days = [...Array(14)].map((_, i) => ymd(addDays(ws, i))), end = days[13];
+  const on = Object.fromEntries(days.map(d => [d, { shift: 0, bill: [], pay: 0 }]));
+  for (const s of shiftsBetween(days[0], end)) on[s.date].shift++;
+  for (const b of live(data.bills)) for (let d = b.next, i = 0; d <= end && i < 14; d = advance(b, d), i++) if (on[d]) on[d].bill.push(b.name);
+  for (const j of jobs()) {
+    if (+j.rate && schedKnown(j)) for (const c of upcomingChecks(j)) if (c && !paidFor(j, c)) { const [x, y] = payRange(j, c.pay); for (let d = x; d <= y; d = ymd(addDays(parse(d), 1))) if (on[d]) on[d].pay = 1; }
+    for (const p of jobChecks(j)) if (on[p.date]) on[p.date].pay = 1;
+  }
+  return `<div class="panel cal"><div class="cgrid">${days.slice(0, 7).map(d => `<i>${DAYS[parse(d).getDay()][0]}</i>`).join('')}${days.map(d => {
+    const o = on[d], says = [o.shift ? `${o.shift} shift${o.shift === 1 ? '' : 's'}` : '', o.bill.length ? 'due: ' + o.bill.join(', ') : '', o.pay ? 'payday' : ''].filter(Boolean).join('; ');
+    return `<button type="button" class="${d === t ? 'now' : d < t ? 'past' : ''}" data-act="home-day" data-date="${d}" aria-label="${esc(fmtDate(d))}${says ? ': ' + esc(says) : ''}">${parse(d).getDate()}<span>${o.shift ? '<u class="shiftd"></u>' : ''}${o.bill.length ? '<u class="billd"></u>' : ''}${o.pay ? '<u class="payd"></u>' : ''}</span></button>`;
+  }).join('')}</div><p><u class="shiftd"></u>Shift <u class="billd"></u>Bill due <u class="payd"></u>Payday</p></div>`;
+}
 function renderHome() {
   const ws = weekOf(new Date()), wk = shiftsBetween(ymd(ws), ymd(addDays(ws, 6)));
   const hrs = sum(wk, shiftHours), pay = sum(wk, shiftPay);
@@ -627,6 +706,8 @@ function renderHome() {
   ${missing.length || late.length ? `<h2>To do</h2><ul class="list">${late.map(({ j, c }) => `<li class="item plain todo"><div class="grow"><b>Did you get paid${many ? ' by ' + esc(j.name) : ''}?</b><small>${rangeLabel(j, c.pay)} · ≈ ${money(taxOn() ? c.net : c.gross)}</small></div>${confirmBtn(j, c)}</li>`).join('')}
     ${missing.slice(0, 3).map(s => `<li class="item todo" data-act="edit-shift" data-id="${esc(s.id)}" role="button" tabindex="0"><div class="grow"><b>How long did you work ${s.date === t ? 'today' : fmtDate(s.date)}?</b><small>${many && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}Scheduled ${schedLabel(s) || fmtH(shiftHours(s))}</small></div>${actualBox(s)}</li>`).join('')}</ul>
     ${missing.length > 3 ? `<p class="note">${missing.length - 3} more on the Jobs tab.</p>` : ''}` : ''}
+
+  ${jobs().length || bills.length ? `<h2>This week and next</h2>${twoWeeks()}` : ''}
 
   ${secHead('Next shifts', 'schedule', 'Schedule')}
   ${next.length ? `<ul class="list">${next.map(s => `<li class="item" data-act="edit-shift" data-id="${esc(s.id)}" role="button" tabindex="0">
@@ -766,7 +847,7 @@ function renderBudget() {
   ${short && wait.length ? `<p class="empty need-box">These can wait for the paycheck after this one: ${wait.map(b => `${esc(b.name)} (${money(b.amount)}, pay by ${fmtDate(b.by)})`).join(', ')}.</p>` : ''}
   ${short && isCur ? '<p class="empty need-box">If you held money back from your last paycheck, this is what it was for. Your rules start again once bills are covered.</p>' : ''}
   <h2>Where it goes</h2>
-  <div class="budbar" aria-hidden="true">${parts.filter(x => x[1] > 0).map(([k, v]) => `<span class="${k}" style="flex:${v}"></span>`).join('')}</div>
+  ${ring(parts, 'Coming in', ap + money(p.income))}
   <ul class="blines">
     ${line('none', `${esc(j.name)} paycheck`, p.c.paid ? `Paid ${fmtDate(p.c.paid.date)}, your real take-home` : `Estimate${isCur ? ', not confirmed yet' : `, expected ${payRange(j, p.c.pay).filter((d, i, a) => a.indexOf(d) === i).map(d => fmtDate(d)).join(' – ')}`}${taxOn() ? '' : ', before tax'}${p.c.usual ? '. Uses your usual hours for weeks not on your schedule' : ''}`, `${p.c.paid ? '' : '≈ '}${money(p.c.amount)}`)}
     ${p.others.map(o => line('none', `${esc(o.name)} paycheck`, o.paid ? `Paid ${fmtDate(o.date)}` : `Estimate, by ${fmtDate(o.date)}`, `${o.paid ? '' : '≈ '}${money(o.amount)}`)).join('')}
@@ -878,7 +959,7 @@ $('goalMoneyDlg').addEventListener('close', () => {
   const v = $('goalMoneyDlg').returnValue; $('goalMoneyDlg').returnValue = '';
   const g = data.goals.find(x => x.id === moneyGoalId); if (v !== 'save' || !g) return;
   const out = $('gmKind').value === 'out', before = goalSaved(g.id), d = addDeposit(g.id, (out ? -1 : 1) * +$('gmAmount').value, $('gmDate').value), now = goalSaved(g.id);
-  commit();
+  commit(); if (!out && before < g.target && now >= g.target) cashRain();
   toast(!out && before < g.target && now >= g.target ? `You reached your ${g.name} goal!` : `${g.name}: ${money(now)} saved`, () => { Object.assign(d, { deleted: true, updatedAt: Date.now() }); commit(); });
 });
 
@@ -1022,6 +1103,9 @@ function renderSettings() {
       <button type="button" data-act="tpl-del" data-i="${i}" aria-label="Remove">×</button></div>`).join('')}</div>
     <div class="row-btns"><button type="button" class="btn ghost small" data-act="tpl-add">Add a day</button>
       <button type="button" class="btn danger" data-act="job-del">Delete this job</button></div>`) : ''}
+  <h2>Look</h2>
+  <div class="seg" style="margin-top:0">${Object.entries(THEMES).map(([k, l]) => `<button type="button" class="${theme === k ? 'on' : ''}" aria-pressed="${theme === k}" data-act="theme" data-v="${k}">${l}</button>`).join('')}</div>
+  <p class="note">Automatic follows your phone or computer.</p>
   <h2>App</h2>
 
   ${fold('taxes', 'Taxes', esc(TAX_MODES[s.taxMode] || ''), `
@@ -1174,7 +1258,8 @@ $('payDlg').addEventListener('close', () => {
       S().updatedAt = Date.now();
       msg += `. Next payday: ${fmtDate(payday(j, periodFor(j, ymd(addDays(parse(rec.b), 1)))[1]))}`;
     }
-    commit(); toast(msg);
+    const isNew = !payEdit.id;
+    commit(); toast(msg); if (isNew) cashRain();
   } else if (v === 'delete' && payEdit.id) {
     const p = data.paychecks.find(x => x.id === payEdit.id), prev = { ...p };
     Object.assign(p, { deleted: true, updatedAt: Date.now() }); commit();
@@ -1293,14 +1378,21 @@ function copyLastWeek() { // copies last week's scheduled times into empty days 
   toast(added.length ? `Copied ${added.length} shift${added.length === 1 ? '' : 's'} from last week` : 'Those days already have shifts',
     added.length ? () => { for (const r of added) Object.assign(r, { deleted: true, updatedAt: Date.now() }); commit(); } : null);
 }
-function markPaid(id) {
+function markPaid(id, btn) {
   const b = data.bills.find(x => x.id === id); if (!b) return;
   const prev = { next: b.next, lastPaid: b.lastPaid, history: (b.history || []).slice() };
   b.history = [{ date: today(), amount: +b.amount || 0, due: b.next }, ...(b.history || [])].slice(0, 24);
   b.lastPaid = today();
   b.next = advance(b, b.next);
   b.updatedAt = Date.now();
-  commit();
+  const row = btn && btn.closest('li');
+  if (row && !calm.matches) { // saved right away; the row shows a check and slides off before the list redraws
+    persist(); queueSync();
+    btn.textContent = '✓ Paid'; btn.disabled = true; btn.classList.add('done');
+    const h = row.offsetHeight; row.style.overflow = 'hidden';
+    row.animate([{ height: h + 'px', opacity: 1 }, { height: h + 'px', opacity: 1, offset: .55 }, { height: h + 'px', opacity: 0, transform: 'translateX(40px)', offset: .8 }, { height: 0, minHeight: 0, paddingBlock: 0, marginBottom: '-8px', opacity: 0, transform: 'translateX(40px)' }], { duration: 850, easing: 'ease-out', fill: 'forwards' });
+    setTimeout(() => { if (row.isConnected) render(); }, 860);
+  } else commit();
   toast(`${b.name} paid. Next due ${fmtDate(b.next, { month: 'short', day: 'numeric' })}`, () => { Object.assign(b, prev, { updatedAt: Date.now() }); commit(); });
 }
 
@@ -1311,7 +1403,7 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
   if (act === 'save-actual') { e.stopPropagation(); saveActual(el.dataset.id, el.closest('.actual-box').querySelector('input')); return; }
-  if (act === 'paid') { e.stopPropagation(); markPaid(el.dataset.id); }
+  if (act === 'paid') { e.stopPropagation(); markPaid(el.dataset.id, el); }
   else if (act === 'edit-shift') openShift(el.dataset.id);
   else if (act === 'pay-confirm') openPay({ jobId: el.dataset.job, a: el.dataset.a, b: el.dataset.b, pay: el.dataset.pay });
   else if (act === 'pay-edit') openPay({ id: el.dataset.id });
@@ -1329,7 +1421,8 @@ document.addEventListener('click', e => {
   else if (act === 'add-bill') openBill(null);
   else if (act === 'quick') { const q = QUICK[+el.dataset.i]; openBill(null, { name: q[0], type: q[1], category: q[2], freq: q[3] }); }
   else if (act === 'filter') { billFilter = el.dataset.f; render(); }
-  else if (act === 'week') { const d = +el.dataset.d; viewWeek = d ? addDays(viewWeek, 7 * d) : weekOf(new Date()); render(); }
+  else if (act === 'week') { const d = +el.dataset.d; const was = viewWeek; viewWeek = d ? addDays(viewWeek, 7 * d) : weekOf(new Date()); render();
+    if (!calm.matches) document.querySelector('#tab-schedule .days').animate([{ opacity: 0, transform: `translateX(${viewWeek > was ? 40 : -40}px)` }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' }); }
   else if (act === 'fill') fillWeek();
   else if (act === 'copy-week') copyLastWeek();
   else if (act === 'goto-schedule') { viewWeek = weekOf(new Date()); go('schedule'); fillWeek(); }
@@ -1339,6 +1432,8 @@ document.addEventListener('click', e => {
   else if (act === 'job-edit') { openSecs.add('job'); go('settings'); setTimeout(() => { const f = $('setJob'); if (f) f.scrollIntoView({ block: 'center' }); }, 50); }
   else if (act === 'job-fill') { viewWeek = weekOf(new Date()); fillWeek(); }
   else if (act === 'job-open') { S().activeJob = el.dataset.id; touchSettings(); go('jobs'); }
+  else if (act === 'theme') setTheme(el.dataset.v);
+  else if (act === 'home-day') { viewWeek = weekOf(parse(el.dataset.date)); go('schedule'); }
   else if (act === 'home-week') { viewWeek = weekOf(new Date()); go('schedule'); }
   else if (act === 'job-use') { S().activeJob = el.dataset.id; openSecs.add('job'); touchSettings(); render(); }
   else if (act === 'job-add') {

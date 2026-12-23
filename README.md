@@ -108,6 +108,12 @@ It's an estimate for a single filer using the standard deduction, based on your 
 
 **Settings → Passcode lock → Turn on.** The app then asks for your passcode when it opens and after 5 minutes in the background. Your data on the device and your synced Gist copy are encrypted with it (AES-256), so even someone with the Gist link can't read them. Set the **same passcode** on each device. If you forget it, the data can't be recovered, so download a backup first.
 
+### Light or dark
+
+**Settings → Look**: pick **Light**, **Dark**, or **Automatic** to follow your phone or computer. Each device remembers its own choice.
+
+If your device is set to reduce motion, the app skips its animations.
+
 ### Try it with fake data
 
 **Settings → Demo mode → Start demo mode** fills the app with made-up jobs, shifts and bills. Demo data is kept separate and never syncs. Tap **Exit demo** to get your real data back.
@@ -118,7 +124,7 @@ It's an estimate for a single filer using the standard deduction, based on your 
 
 | Screen | What you see |
 |---|---|
-| **Home** | Your next paycheck, what's left to spend, this week's hours and pay, anything that needs you ("To do"), your next shifts and bills, and a usual month |
+| **Home** | Your next paycheck, what's left to spend, this week's hours and pay, anything that needs you ("To do"), a two-week calendar of shifts, bills and paydays, your next shifts and bills, and a usual month |
 | **Schedule** | One week at a time, with the hours and pay you logged each day |
 | **Jobs** | A tab for each job: its schedule, total time worked, pay earned and more |
 | **Bills** | All bills and subscriptions by due date, monthly and yearly totals, spending by category |

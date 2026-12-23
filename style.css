@@ -12,7 +12,7 @@
   --green:light-dark(#087a4b,#4fe08a);
   --red:light-dark(#c4331f,#ff8370);
   --amber:#ffc93f;
-  --sky:light-dark(#2b78b5,#62b0ea);
+  --save:light-dark(#054a3a,#c3f7d2);
   --r:18px;
   --font:'Figtree',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
 }
@@ -162,11 +162,12 @@ a{color:var(--brand-ink)}
 .status{font-size:14px;margin-top:8px}
 
 dialog{border:0;border-radius:20px;padding:0;width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 24px);background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
-dialog::backdrop{background:rgba(8,12,20,.55)}
+dialog::backdrop{background:rgba(3,22,15,.55)}
 dialog form{padding:20px}
 dialog h2{margin:0 0 4px}
 .calc{margin:14px 0 0;font-weight:600;color:var(--green)}
-.actions{display:grid;grid-template-columns:auto 1fr auto auto;gap:8px;margin-top:20px}
+.actions{display:flex;gap:8px;margin-top:20px}
+.actions span{flex:1}
 
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 .tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:62px;justify-content:center;border:0;background:transparent;font-size:12px;font-weight:600;color:var(--muted);cursor:pointer}
@@ -176,7 +177,6 @@ dialog h2{margin:0 0 4px}
 #toast{position:fixed;width:max-content;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));z-index:7;display:flex;align-items:center;gap:14px;background:#0f1f16;color:#fff;border-radius:12px;padding:10px 10px 10px 16px;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:calc(100vw - 24px)}
 #toast button{flex:none;border:0;background:transparent;color:var(--amber);font-weight:800;min-height:36px;padding:0 8px;cursor:pointer}
 
-@media(prefers-reduced-motion:no-preference){.bar span,.gbar span,.cat .track span{transition:width .4s ease}}
 .panel .btn.ghost{background:var(--bg);border:1px solid var(--line)}
 h3.sub{font-size:17px;font-weight:800;margin:22px 0 0}
 .pick{display:flex;align-items:center;gap:8px;margin:0;color:var(--ink)}
@@ -245,12 +245,10 @@ table.checks td .btn.small{white-space:normal}
 /* Budget */
 .badge.save{background:light-dark(#d9f3e6,#11382a);color:var(--green)}
 .item.plain{cursor:default}
-.budbar{display:flex;gap:2px;height:16px;border-radius:99px;overflow:hidden;background:var(--card)}
-.budbar span{min-width:3px}
-.budbar .bills,.sw.bills{background:light-dark(#e2654c,#f07c64)}
-.budbar .hold,.sw.hold{background:var(--amber)}
-.budbar .save,.sw.save{background:var(--sky)}
-.budbar .spend,.sw.spend{background:light-dark(#12a760,#35d67a)}
+.ring .bills,.sw.bills{--c:light-dark(#e2654c,#f07c64)}
+.ring .hold,.sw.hold{--c:var(--amber)}
+.ring .save,.sw.save{--c:var(--save)}
+.ring .spend,.sw.spend{--c:light-dark(#12a760,#35d67a)}
 .blines{list-style:none;margin:10px 0 0;padding:0 14px;background:var(--card);border-radius:var(--r)}
 .fold-body .blines{padding:0}
 .sw.none{display:none}
@@ -260,6 +258,69 @@ table.checks td .btn.small{white-space:normal}
 .bline b{display:block;font-weight:600}
 .bline small{display:block;font-size:13px}
 .bline .amt{font-weight:800;white-space:nowrap}
-.sw{flex:none;width:12px;height:12px;border-radius:4px}
+.sw{background:var(--c);flex:none;width:12px;height:12px;border-radius:4px}
 .gbar{display:block;width:100%;height:10px;border-radius:99px;background:var(--line);overflow:hidden}
 .gbar span{display:block;height:100%;background:var(--green);border-radius:99px}
+/* Ring on the Budget tab */
+.ring{position:relative;width:208px;margin:14px auto 18px}
+.ring svg{display:block;width:100%;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke:var(--c);stroke-width:13}
+.ring div{position:absolute;inset:0;display:grid;align-content:center;text-align:center}
+.ring span{font-size:14px;color:var(--muted)}
+.ring b{font-size:23px;font-weight:800;letter-spacing:-.01em}
+.hero .big,.tile b,.ring b{font-variant-numeric:tabular-nums}
+.paid.done{background:var(--brand);color:#fff}
+/* Phones: forms come up from the bottom, like in other apps */
+@media(max-width:640px){
+  dialog{margin:auto 0 0;width:100%;max-width:100%;max-height:calc(100dvh - 40px);border-radius:26px 26px 0 0}
+  dialog form{padding:26px 20px 0}
+  dialog form::before{content:"";position:absolute;top:10px;left:50%;width:40px;height:4px;margin-left:-20px;border-radius:9px;background:var(--line)}
+  dialog .actions{position:sticky;bottom:0;margin:16px -20px 0;padding:12px 20px calc(14px + env(safe-area-inset-bottom));background:var(--bg)}
+}
+/* Pill behind the open tab */
+.tabs button{position:relative;z-index:1}
+@media(max-width:899px){.tabs::before{content:"";position:absolute;top:7px;left:calc(var(--t,0)*20% + 10% - 29px);width:58px;height:32px;border-radius:99px;background:var(--soft)}.tabs.none::before{opacity:0}}
+.rain{position:fixed;inset:0;z-index:40;overflow:hidden;pointer-events:none}
+.rain i{position:absolute;top:0}
+.rain svg{display:block;width:100%}
+/* Two-week calendar on Home */
+.cal{padding:12px 10px}
+.cgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
+.cgrid i{font-style:normal;font-size:13px;color:var(--muted)}
+.cgrid button{display:grid;justify-items:center;align-content:center;gap:3px;min-height:46px;padding:0;border:0;border-radius:14px;background:transparent;font-weight:600;cursor:pointer}
+.cgrid .past{color:var(--muted);opacity:.6}
+.cgrid .now{background:var(--brand);color:#fff}
+.cgrid span{display:flex;gap:3px;height:7px}
+.cal u{display:inline-block;width:7px;height:7px;border-radius:50%}
+.cal .now u{box-shadow:0 0 0 1px #fff}
+.shiftd{background:light-dark(#12a760,#35d67a)}.billd{background:light-dark(#e2654c,#f07c64)}.payd{background:#f7ac00}
+.cal p{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;justify-content:center;margin:8px 0 0;font-size:13px;color:var(--muted)}
+.cal p u:not(:first-child){margin-left:8px}
+/* Motion */
+@media(prefers-reduced-motion:no-preference){
+  :root{interpolate-size:allow-keywords}
+  .enter>:not(.hero),.enter>.hero>*{animation:rise .42s cubic-bezier(.2,.8,.2,1) backwards}
+  .enter>:nth-child(2){animation-delay:.05s}.enter>:nth-child(3){animation-delay:.09s}.enter>:nth-child(4){animation-delay:.13s}.enter>:nth-child(5){animation-delay:.17s}.enter>:nth-child(n+6){animation-delay:.21s}
+  .enter .hero.cash::after{animation:cashin .8s cubic-bezier(.2,1.3,.4,1) backwards}
+  .enter .ring circle{animation:draw .9s cubic-bezier(.3,.7,.2,1) backwards}
+  .tabs::before{transition:left .32s cubic-bezier(.3,1.2,.4,1),opacity .2s}
+  .tabs button.on svg{animation:pop .36s cubic-bezier(.3,1.6,.5,1)}
+  .btn,.tile,.item,.add,.paid,.chips button,.gear{transition:scale .14s,background-color .2s}
+  :is(.btn,button.tile,.add,.paid,.chips button,.gear,.item[data-act]:not(:has(button:active,input:active))):active{scale:.96}
+  #toast{animation:up .28s cubic-bezier(.2,.8,.2,1)}
+  .fold::details-content{height:0;overflow:clip;transition:height .28s ease,content-visibility .28s allow-discrete}
+  .fold[open]::details-content{height:auto}
+  .fold summary::after{transition:transform .28s}
+  dialog{opacity:0;translate:0 24px;transition:opacity .24s,translate .3s cubic-bezier(.2,.8,.2,1),overlay .3s allow-discrete,display .3s allow-discrete}
+  dialog[open]{opacity:1;translate:0 0}
+  dialog::backdrop{opacity:0;transition:opacity .3s,overlay .3s allow-discrete,display .3s allow-discrete}
+  dialog[open]::backdrop{opacity:1}
+  @media(max-width:640px){dialog{opacity:1;translate:0 100%}}
+  @starting-style{dialog[open]{opacity:0;translate:0 24px}dialog[open]::backdrop{opacity:0}}
+  @media(max-width:640px){@starting-style{dialog[open]{opacity:1;translate:0 100%}}}
+}
+@keyframes rise{from{opacity:0;transform:translateY(16px)}}
+@keyframes cashin{from{opacity:0;transform:translate(70px,60px) rotate(22deg)}}
+@keyframes draw{from{stroke-dasharray:0 100}}
+@keyframes pop{from{transform:scale(.7)}}
+@keyframes up{from{opacity:0;translate:0 24px}}
