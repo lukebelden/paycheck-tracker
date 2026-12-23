@@ -48,7 +48,7 @@ const QUICK = [
 /* ---------- data ---------- */
 function defaults() {
   return {
-    settings: { taxMode: 'none', taxPct: 0, weekStart: 1, jobs: [], activeJob: null, budget: newBudget(), updatedAt: 0 },
+    settings: { taxMode: 'none', taxPct: 0, weekStart: 1, jobs: [], activeJob: null, budget: newBudget(), historyDays: 7, updatedAt: 0 },
     shifts: [],
     bills: [],
     paychecks: [], // paychecks you confirmed: {id, jobId, a, b (pay period), date (day paid), amount}
@@ -136,7 +136,8 @@ function demoData() {
     const worked = date < ymd(t) ? spanMin(r.start, r.end) + [-25, 0, 15, -10, 5][shifts.length % 5] : null; // past days have actual time
     shifts.push({ id: `demo-${job.id}-${date}`, jobId: job.id, date, start: r.start, end: r.end, minutes: worked, rate: job.rate, note: '', updatedAt: now });
   }
-  const bill = (name, amount, type, category, freq, next, autopay) => ({ id: 'demo-' + name.toLowerCase().replace(/\W+/g, '-'), name, amount, type, category, freq, next, day: parse(next).getDate(), autopay, note: '', updatedAt: now });
+  const bill = (name, amount, type, category, freq, next, autopay) => ({ id: 'demo-' + name.toLowerCase().replace(/\W+/g, '-'), name, amount, type, category, freq, next, day: parse(next).getDate(), autopay, note: '', updatedAt: now,
+    history: freq === 'monthly' ? [1, 2, 3].map(i => { const due = addMonths(next, -i); return { date: due, amount, due }; }) : [] });
   const bills = [
     bill('Rent', 950, 'bill', 'Housing', 'monthly', d(9), false),
     bill('Electric', 78.4, 'bill', 'Utilities', 'monthly', d(4), true),
@@ -345,21 +346,26 @@ function payCards(j) {
   const [n, cur] = upcomingChecks(j);
   return checkCard(j, n, 'Next paycheck') + (cur ? checkCard(j, cur, 'Pay period in progress') : '');
 }
-function pastChecks(j) { // table: confirmed checks, plus past paydays (on the known schedule) still waiting for you to confirm
+function pastRows(j) { // confirmed checks, plus past paydays (on the known schedule) still waiting for you to confirm
   const rows = [], seen = new Set();
   if (schedKnown(j)) {
     const [n, cur] = upcomingChecks(j); let p = prevPeriod(j, [n.a, n.b]);
     for (const c of [n, cur]) { const pd = c && paidFor(j, c); if (pd) seen.add(pd.id); } // already shown as a card
-    for (let i = 0; i < 6; i++) {
+    const first = jobShifts(j).reduce((m, s) => s.date < m ? s.date : m, '9'); // unconfirmed checks stay listed however old they are
+    for (let i = 0; i < 6 || (i < 400 && p[1] >= first); i++) {
       const c = paycheck(j, p), pd = paidFor(j, c);
       if (pd) { seen.add(pd.id); rows.push({ c, pd }); } else if (c.count) rows.push({ c });
       p = prevPeriod(j, p);
     }
   }
   for (const pd of jobChecks(j)) if (!seen.has(pd.id)) rows.push({ pd, c: pd.a && pd.b ? paycheck(j, [pd.a, pd.b]) : null });
-  rows.sort((x, y) => ((y.pd ? y.pd.date : y.c.pay) || '').localeCompare((x.pd ? x.pd.date : x.c.pay) || ''));
-  if (!rows.length) return '';
-  return `<table class="tax checks"><thead><tr><th>Payday</th><th>Hours</th><th>Take-home</th><th>Status</th></tr></thead><tbody>${rows.slice(0, 8).map(({ c, pd }) => `<tr>
+  return rows;
+}
+function pastChecks(j) {
+  const cut = histCut(), shown = pastRows(j).filter(r => !r.pd || r.pd.date >= cut); // older confirmed checks are on the History page
+  shown.sort((x, y) => ((y.pd ? y.pd.date : y.c.pay) || '').localeCompare((x.pd ? x.pd.date : x.c.pay) || ''));
+  if (!shown.length) return '';
+  return `<table class="tax checks"><thead><tr><th>Payday</th><th>Hours</th><th>Take-home</th><th>Status</th></tr></thead><tbody>${shown.map(({ c, pd }) => `<tr>
     <td>${shortDate(pd ? pd.date : c.pay)}<small>${pd && pd.a && pd.b ? `${shortDate(pd.a)} – ${shortDate(pd.b)}` : c ? rangeText(c) : 'no pay period entered'}</small></td>
     <td>${c ? fmtHD(c.hours) : '—'}</td><td>${pd ? `<b>${money(pd.amount)}</b>${c ? `<small>estimate was ≈ ${money(taxOn() ? c.net : c.gross)}</small>` : ''}` : c ? `≈ ${money(taxOn() ? c.net : c.gross)}<small>estimate</small>` : '—'}</td>
     <td>${pd ? `<button type="button" class="linkbtn paid-tag" data-act="pay-edit" data-id="${esc(pd.id)}">✓ Paid</button>`
@@ -541,7 +547,7 @@ function budgetPlan(j, which) {
 }
 
 /* ---------- views ---------- */
-const TABS = ['home', 'schedule', 'jobs', 'bills', 'budget', 'settings'];
+const TABS = ['home', 'schedule', 'jobs', 'bills', 'budget', 'history', 'settings'];
 let tab = 'home', viewWeek = weekOf(new Date()), pickDay = today(), billFilter = 'all';
 const VIEW_KEY = 'pt-schedule'; // week or month, remembered on this device
 let schedView = 'week'; try { if (localStorage.getItem(VIEW_KEY) === 'month') schedView = 'month'; } catch (e) { }
@@ -558,9 +564,10 @@ function render() {
   else if (tab === 'jobs') renderJobs();
   else if (tab === 'bills') renderBills();
   else if (tab === 'budget') renderBudget();
+  else if (tab === 'history') renderHistory();
   else renderSettings();
   const entering = tab !== lastTab; lastTab = tab;
-  const at = [...document.querySelectorAll('.tabs button')].findIndex(b => b.dataset.tab === tab && tab !== 'jobs'), bar = document.querySelector('.tabs');
+  const at = [...document.querySelectorAll('.tabs button')].findIndex(b => b.dataset.tab === tab && !b.classList.contains('wideonly')), bar = document.querySelector('.tabs');
   bar.classList.toggle('none', at < 0); if (at >= 0) bar.style.setProperty('--t', at);
   $('tab-' + tab).classList.toggle('enter', entering); // sections slide in when you open a tab, not every time it redraws
   steppers($('tab-' + tab));
@@ -798,7 +805,9 @@ function renderHome() {
     <div class="three"><div><span>Pay</span><b>≈ ${money(estMonth)}</b></div><div><span>Bills</span><b>${money(billsMo)}</b></div><div><span>Left over</span><b class="${left < 0 ? 'out' : 'inc'}">≈ ${money(left)}</b></div></div>
     <div class="bar"><span style="width:${pct}%"></span></div>
     <p>${bills.length ? `Bills take ${pct.toFixed(0)}% of your pay${taxOn() ? ' after tax' : ' before tax'}.` : 'Add your bills to see how much of your pay they take.'}${mShifts.length ? ` So far this month's shifts come to ${fmtH(sum(mShifts, shiftHours))} and ${money(sum(mShifts, shiftPay))} before tax.` : ''}</p>
-  </section>` : ''}`;
+  </section>` : ''}
+
+  ${jobs().length || bills.length ? `<section class="card phoneonly">${secHead('History', 'history', 'Open')}<p class="note">Shifts, paychecks, paid bills and savings from more than ${histAge()} ago.</p></section>` : ''}`;
 }
 
 const shiftBtns = ss => ss.map(s => `<div class="shiftwrap"><button type="button" class="shift${hasActual(s) ? '' : ' sched'}" data-act="edit-shift" data-id="${esc(s.id)}">
@@ -881,7 +890,8 @@ function renderBills() {
   ${group('Due soon', shown.filter(b => b.next <= soon))}
   ${group('Later', shown.filter(b => b.next > soon))}
   ${shown.length ? '' : `<p class="empty" style="margin-top:14px">${all.length ? 'Nothing here yet.' : 'No bills yet. Tap a common one above, or add your own.'}</p>`}
-  ${catList.length ? `<h2>Where it goes each month</h2><div class="cats">${catList.map(([c, v]) => `<div class="cat"><span>${esc(c)}</span><div class="track"><span style="width:${v / top * 100}%"></span></div><b>${money(v)}</b></div>`).join('')}</div>` : ''}`;
+  ${catList.length ? `<h2>Where it goes each month</h2><div class="cats">${catList.map(([c, v]) => `<div class="cat"><span>${esc(c)}</span><div class="track"><span style="width:${v / top * 100}%"></span></div><b>${money(v)}</b></div>`).join('')}</div>` : ''}
+  ${data.bills.some(b => (b.history || []).length) ? HIST_BTN : ''}`;
 }
 
 let budView = 'cur';
@@ -1106,6 +1116,69 @@ function taxTable() {
     <tr class="tot"><td>Total, ${(total / G * 100).toFixed(1)}% of pay</td><td>${money(total / m)}</td><td>${money(total)}</td></tr></tbody></table>
     <p class="note">An estimate for a single filer using 2026 rates and the standard deduction, based on your jobs' usual hours. Your real withholding depends on your W-4 and Oregon OR-W-4, and your refund or bill is settled when you file. Not tax advice.</p>`;
 }
+/* ---------- history: finished things older than a set age, grouped by year, month and week ----------
+   This only changes where things are shown. The records stay where they are, so totals and estimates don't change. */
+const HIST_AGES = { 7: '1 week', 14: '2 weeks', 30: '30 days', 90: '90 days' };
+const HIST_BTN = '<div class="row-btns"><button type="button" class="btn ghost wide" data-tab="history">See History</button></div>';
+const histDays = () => HIST_AGES[S().historyDays] ? +S().historyDays : 7;
+const histAge = () => HIST_AGES[histDays()].replace(/^1 /, 'a ');
+const histCut = () => ymd(addDays(new Date(), -histDays())); // days before this one are history
+function histItems() {
+  const cut = histCut(), out = [], add = (kind, date, x) => { if (date && date < cut) out.push({ kind, date, ...x }); };
+  for (const s of live(data.shifts)) if (hasActual(s)) add('shift', s.date, { s });
+  for (const p of live(data.paychecks)) add('check', p.date, { p, amount: +p.amount || 0 });
+  for (const b of data.bills) for (const h of b.history || []) add('bill', h.date, { b, h, amount: +h.amount || 0 }); // deleted bills too: that money was still paid
+  for (const d of live(data.deposits)) add('save', d.date, { d, amount: +d.amount || 0, g: data.goals.find(g => g.id === d.goalId) });
+  return out.sort((x, y) => y.date.localeCompare(x.date));
+}
+function histTotals(l) {
+  const of = k => l.filter(x => x.kind === k), sh = of('shift').map(x => x.s);
+  return { hours: sum(sh, shiftHours), gross: sum(sh, shiftPay), shifts: sh.length, paid: sum(of('check'), x => x.amount), bills: sum(of('bill'), x => x.amount),
+    saved: cents(sum(of('save').filter(x => !x.d.start), x => x.amount)) }; // money saved before the goal was added isn't a move
+}
+function histLine(t) {
+  return [t.paid && `${money(t.paid)} received`, t.bills && `${money(t.bills)} in bills`, t.saved && (t.saved > 0 ? `${money(t.saved)} saved` : `${money(-t.saved)} taken from savings`),
+    t.shifts && `${fmtH(t.hours)} worked`].filter(Boolean).join(' · ') || 'Savings you already had';
+}
+const histSum = t => `<div class="histsum"><div class="three"><div><span>Received</span><b class="inc">${money(t.paid)}</b></div><div><span>Bills paid</span><b>${money(t.bills)}</b></div><div><span>Saved</span><b>${money(t.saved)}</b></div></div>
+    ${t.shifts ? `<p>${t.shifts} shift${t.shifts === 1 ? '' : 's'} · ${fmtHD(t.hours)} · ${money(t.gross)} before tax</p>` : ''}</div>`;
+function histRow(x) {
+  const row = (act, id, name, sub, amt) => `<li class="item${act ? '' : ' plain'}"${act ? ` data-act="${act}" data-id="${esc(id)}" role="button" tabindex="0"` : ''}><div class="grow"><b>${esc(name)}</b><small>${fmtDate(x.date)} · ${sub}</small></div><span class="amt">${amt}</span></li>`;
+  if (x.kind === 'shift') return row('edit-shift', x.s.id, jobName(x.s.jobId) || 'Shift', `Shift${schedLabel(x.s) ? ' ' + schedLabel(x.s) : ''}`, `${fmtH(shiftHours(x.s))}<small>${money(shiftPay(x.s))} earned</small>`);
+  if (x.kind === 'check') return row(jobName(x.p.jobId) ? 'pay-edit' : '', x.p.id, jobName(x.p.jobId) || 'Paycheck', `Paycheck${x.p.a && x.p.b ? ` for ${rangeText(x.p)}` : ''}`, `<span class="inc">+${money(x.amount)}</span>`);
+  if (x.kind === 'bill') return row(x.b.deleted ? '' : 'edit-bill', x.b.id, x.b.name, `${x.b.type === 'subscription' ? 'Subscription' : 'Bill'} paid${x.h.due && x.h.due !== x.date ? `, due ${shortDate(x.h.due)}` : ''}`, money(-x.amount));
+  return row(x.g && !x.g.deleted ? 'goal-edit' : '', x.d.goalId, x.g ? x.g.name : 'Savings', x.d.start ? 'Already saved' : x.amount < 0 ? 'Took out of savings' : 'Put into savings', money(Math.abs(x.amount)));
+}
+function histGroups(l, key) { // [[key, items]], keeping the newest first
+  const m = new Map();
+  for (const x of l) { const k = key(x.date); if (m.has(k)) m.get(k).push(x); else m.set(k, [x]); }
+  return [...m];
+}
+function histWeekLabel(k, month) { // a week that crosses into another month shows only its days in this one, so month totals add up
+  const p = parse(month + '-01'), mEnd = ymd(new Date(p.getFullYear(), p.getMonth() + 1, 0)), last = ymd(addDays(parse(histCut()), -1));
+  const a = k < month + '-01' ? month + '-01' : k, b = [ymd(addDays(parse(k), 6)), mEnd, last].sort()[0];
+  return a === b ? shortDate(a) : `${shortDate(a)} – ${shortDate(b)}`;
+}
+let histTop = '';
+function renderHistory() {
+  const all = histItems(), cut = histCut(), last = ymd(addDays(parse(cut), -1)), wk = d => ymd(weekOf(parse(d)));
+  if (all.length) { // start with the newest year, month and week open
+    const d = all[0].date, top = `${d.slice(0, 7)}/${wk(d)}`;
+    if (top !== histTop) { histTop = top; for (const k of [d.slice(0, 4), d.slice(0, 7), top]) openSecs.add('h-' + k); }
+  }
+  const noHours = live(data.shifts).filter(s => !hasActual(s) && s.date < cut).length, owed = live(data.bills).filter(b => b.next < cut).length;
+  const checks = sum(jobs(), j => pastRows(j).filter(r => !r.pd && lateDay(j, r.c) < cut).length), n = (k, one, many) => k ? `${k} ${k === 1 ? one : many}` : '';
+  const open = [n(noHours, 'shift without actual hours', 'shifts without actual hours'), n(checks, 'check you haven\'t confirmed', 'checks you haven\'t confirmed'), n(owed, 'unpaid bill', 'unpaid bills')].filter(Boolean).join(', ');
+  const so = k => last.startsWith(k) ? ` through ${shortDate(last)}` : '';
+  $('tab-history').innerHTML = `<div class="histhead"><h2>History</h2><button type="button" class="btn small ghost" data-act="hist-set">Change time</button></div>
+  <p class="note">Finished things from more than ${histAge()} ago. Tap one to see or fix it.</p>
+  ${open ? `<p class="empty need-box">Still open, so not in here yet: ${open}.</p>` : ''}
+  ${all.length ? histGroups(all, d => d.slice(0, 4)).map(([y, yl]) => `<div class="hyear">${fold('h-' + y, y, so(y).trim().replace('t', 'T'), `${histSum(histTotals(yl))}
+    ${histGroups(yl, d => d.slice(0, 7)).map(([m, ml]) => fold('h-' + m, fmtDate(m + '-01', { month: 'long' }), histLine(histTotals(ml)) + so(m),
+      histGroups(ml, wk).map(([w, wl]) => fold(`h-${m}/${w}`, histWeekLabel(w, m), histLine(histTotals(wl)), `<ul class="list">${wl.map(histRow).join('')}</ul>`)).join(''))).join('')}`)}</div>`).join('')
+    : `<p class="empty">Nothing here yet. Shifts, paychecks, paid bills and savings show up once they're more than ${histAge()} old.</p>`}`;
+}
+
 /* ---------- jobs tab: one title tab per job, then that job's page ---------- */
 function jobShifts(j) {
   const only = jobs().length === 1;
@@ -1124,7 +1197,8 @@ function renderJobs() {
   const mo = all.filter(s => s.date >= mStart && s.date <= mEnd);
   const worked = all.filter(hasActual), yr = worked.filter(s => s.date.slice(0, 4) === t.slice(0, 4));
   const upcoming = all.filter(s => s.date >= t).slice(0, 7);
-  const recent = worked.filter(s => s.date <= t).slice(-8).reverse();
+  const cut = histCut(), per = schedKnown(j) ? periodFor(j, t)[0] : cut, since = per < cut ? per : cut; // shifts in a pay period still being worked stay listed too
+  const recent = worked.filter(s => s.date <= t && s.date >= since).reverse();
   const missing = all.filter(needsActual).reverse();
   const wh = sum(worked, shiftHours);
   const row = (s, right) => `<li class="item" data-act="edit-shift" data-id="${esc(s.id)}" role="button" tabindex="0">
@@ -1155,13 +1229,14 @@ function renderJobs() {
   <h2>Schedule</h2>
   ${upcoming.length ? `<ul class="list">${upcoming.map(s => row(s, hasActual(s) ? `${fmtH(shiftHours(s))} worked` : `${fmtH(shiftHours(s))} scheduled`)).join('')}</ul>`
     : `<p class="empty">Nothing scheduled yet. Tap <b>Fill usual week</b> or <b>Add shift</b>.</p>`}
-  ${fold('recent', 'Recently worked', recent.length ? `Your last ${recent.length === 1 ? 'shift' : recent.length + ' shifts'}` : 'Nothing yet', recent.length ? `<ul class="list">${recent.map(s => row(s, `<b>${fmtHD(shiftHours(s))} worked</b>`)).join('')}</ul>`
-    : '<p class="empty">No actual hours logged yet. After a shift, tap it and enter the hours you worked.</p>')}
+  ${fold('recent', 'Recently worked', recent.length ? `Your last ${recent.length === 1 ? 'shift' : recent.length + ' shifts'}` : worked.length ? 'Nothing lately' : 'Nothing yet', recent.length ? `<ul class="list">${recent.map(s => row(s, `<b>${fmtHD(shiftHours(s))} worked</b>`)).join('')}</ul>`
+    : `<p class="empty">${worked.length ? 'Nothing lately. Older shifts are in History.' : 'No actual hours logged yet. After a shift, tap it and enter the hours you worked.'}</p>`)}
   ${fold('totals', 'More totals', 'Shifts, average length and this year', `<div class="stats">
     <div class="stat"><span>Shifts worked</span><b>${worked.length}</b><small>all time</small></div>
     <div class="stat"><span>Average shift</span><b>${worked.length ? fmtH(wh / worked.length) : '–'}</b><small>actual time</small></div>
     <div class="stat"><span>This year</span><b>${fmtH(sum(yr, shiftHours))}</b><small>${money(sum(yr, shiftPay))}${taxOn() || jobChecks(j).length ? `, ~${money(yearTakeHome(j, yr))} take-home` : ''}</small></div>
-  </div>`)}`;
+  </div>`)}
+  ${HIST_BTN}`;
 }
 
 function renderSettings() {
@@ -1214,6 +1289,10 @@ function renderSettings() {
   `)}
   ${fold('calendar', 'Calendar', `Week starts on ${DAYS_LONG[+s.weekStart] || 'Sunday'}`, `
     <label>Week starts on <select id="setWeek">${DAYS_LONG.map((d, i) => `<option value="${i}"${+s.weekStart === i ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
+  `)}
+  ${fold('history', 'History', `Things move there after ${histAge()}`, `
+    <label>Move things to History after <select id="setHist">${Object.entries(HIST_AGES).map(([k, l]) => `<option value="${k}"${histDays() === +k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    <p class="note">Nothing is deleted, and your totals stay the same. Unpaid bills, checks you haven't confirmed and shifts without actual hours stay on the main pages.</p>
   `)}
   ${fold('sync', 'Sync between phone and computer', demo ? 'Paused in demo mode' : sync.token ? 'On' : 'Off', `
     ${demo ? '<p class="note">Sync is paused in the demo. Exit the demo to change it.</p>' : sync.token ? `
@@ -1475,7 +1554,7 @@ function copyLastWeek() { // copies last week's scheduled times into empty days 
 function markPaid(id, btn) {
   const b = data.bills.find(x => x.id === id); if (!b) return;
   const prev = { next: b.next, lastPaid: b.lastPaid, history: (b.history || []).slice() };
-  b.history = [{ date: today(), amount: +b.amount || 0, due: b.next }, ...(b.history || [])].slice(0, 24);
+  b.history = [{ date: today(), amount: +b.amount || 0, due: b.next }, ...(b.history || [])]; // all of it is kept: the History page shows it
   b.lastPaid = today();
   b.next = advance(b, b.next);
   b.updatedAt = Date.now();
@@ -1532,6 +1611,7 @@ document.addEventListener('click', e => {
   }
   else if (act === 'month-day') { showDay(el.dataset.date); render(); document.querySelector('.cgrid .pick').focus({ preventScroll: true }); }
   else if (act === 'sched-view') { schedView = el.dataset.v; try { localStorage.setItem(VIEW_KEY, schedView); } catch (e) { } render(); document.querySelector('#tab-schedule .seg .on').focus({ preventScroll: true }); }
+  else if (act === 'hist-set') { openSecs.add('history'); go('settings'); const f = $('setHist'); f.scrollIntoView({ block: 'center' }); f.focus({ preventScroll: true }); }
   else if (act === 'fill') fillWeek();
   else if (act === 'copy-week') copyLastWeek();
   else if (act === 'goto-schedule') { showDay(); go('schedule'); fillWeek(); }
@@ -1583,7 +1663,8 @@ document.addEventListener('change', e => {
   const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0], setPayFreq: ['payFreq', v => v], setPeriodEnd: ['periodEnd', v => v], setPayLag: ['payLag', v => Math.max(0, Math.min(31, Math.round(+v || 0)))], setPayEarly: ['payEarly', v => Math.max(0, Math.min(6, Math.round(+v || 0)))], setPayLate: ['payLate', v => Math.max(0, Math.min(6, Math.round(+v || 0)))] };
   if (t.id === 'setTaxMode') { s.taxMode = t.value; touchSettings(); render(); return; }
   const map = { setTax: ['taxPct', v => Math.min(60, Math.max(0, +v || 0))], setWeek: ['weekStart', v => +v] };
-  if (t.id === 'budPreset') usePreset(t.value);
+  if (t.id === 'setHist') { s.historyDays = +t.value; touchSettings(); render(); }
+  else if (t.id === 'budPreset') usePreset(t.value);
   else if (t.id === 'budJob') { BUD().jobId = t.value; touchSettings(); render(); }
   else if (t.id === 'jobPick') { s.activeJob = t.value; touchSettings(); render(); }
   else if (jobMap[t.id] && J()) { const [k, f] = jobMap[t.id]; J()[k] = f(t.value); touchSettings(); render(); }

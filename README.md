@@ -83,7 +83,16 @@ Once you press **I got paid**, the budget uses your real take-home. Until then i
 
 With more than one job, pick whose paydays to plan around. Checks from your other jobs that land in between are added in.
 
-### 7. Sync your phone and computer (optional)
+### 7. Look back at past weeks
+
+**History** (Home on phones, sidebar on computers) works like a bank statement. Finished shifts, confirmed paychecks, paid bills and savings moves go there once they're more than a week old, grouped by **year**, then **month**, then **week**, with totals for each. Tap an entry to see or fix it.
+
+- Change the wait in **Settings → History**: 1 week, 2 weeks, 30 days or 90 days.
+- Nothing is deleted, and totals and paycheck estimates stay the same.
+- Unpaid bills, checks you haven't confirmed and shifts without actual hours stay on the main pages until you finish them.
+- A week that crosses two months is split between them, so each month's totals are exact.
+
+### 8. Sync your phone and computer (optional)
 
 Without sync, each device keeps its own copy. To keep them the same:
 
@@ -129,7 +138,8 @@ Tap **Try the demo** where you sign in: on the passcode screen, on the welcome s
 | **Jobs** (button at the top on phones, sidebar on computers) | A tab for each job: its schedule, total time worked, pay earned and more |
 | **Bills** | All bills and subscriptions by due date, monthly and yearly totals, spending by category |
 | **Budget** | Each paycheck split into bills, saving and spending, and the rules that split it |
-| **Settings** (sliders button, top right) | Jobs, taxes (take-home estimate), first day of the week, sync, passcode and demo, backup and restore |
+| **History** | Finished shifts, paychecks, paid bills and savings moves older than a week, by year, month and week |
+| **Settings** (sliders button, top right) | Jobs, taxes (take-home estimate), first day of the week, when things move to History, sync, passcode and demo, backup and restore |
 
 ---
 
