@@ -57,7 +57,7 @@ function defaults() {
 // A job template: pay rate, usual hours per week, and the usual week of scheduled shifts.
 // The default week is 4 days x 9:00-5:00 = 32 hours.
 function newJob(name) {
-  return { id: uid(), name: name || 'New job', rate: 0, weeklyHours: 32, payFreq: 'biweekly', periodEnd: '', payLag: 5,
+  return { id: uid(), name: name || 'New job', rate: 0, weeklyHours: 32, payFreq: 'biweekly', periodEnd: '', payLag: 5, payEarly: 0, payLate: 0,
     template: [1, 2, 3, 4].map(day => ({ day, start: '09:00', end: '17:00' })) };
 }
 // Each shift can have a schedule (start/end) and the actual time worked (minutes, set later).
@@ -84,7 +84,7 @@ function normalize(d) {
   for (const k of ['job', 'rate', 'weeklyHours', 'breakMin', 'template']) delete st[k];
   st.jobs = st.jobs.map(j => {
     const { breakMin, ...rest } = j;
-    return { payFreq: 'biweekly', periodEnd: '', payLag: 5, ...rest, template: (j.template || []).map(cleanTemplateRow) };
+    return { payFreq: 'biweekly', periodEnd: '', payLag: 5, payEarly: 0, payLate: 0, ...rest, template: (j.template || []).map(cleanTemplateRow) };
   });
   if (!(d && d.settings && TAX_MODES[d.settings.taxMode])) st.taxMode = +st.taxPct ? 'flat' : 'none'; // older data had only a percentage
   return {
@@ -242,6 +242,15 @@ function periodFor(j, dateStr) { // [first day, last day] of the pay period hold
   return [ymd(st), ymd(addDays(st, len - 1))];
 }
 const payday = (j, end) => ymd(addDays(parse(end), +j.payLag || 0));
+// Some jobs pay on any of a few days (for example Monday to Wednesday): the window around the usual payday.
+const payRange = (j, pay) => [ymd(addDays(parse(pay), -(+j.payEarly || 0))), ymd(addDays(parse(pay), +j.payLate || 0))];
+function rangeLabel(j, pay) {
+  const [x, y] = payRange(j, pay), dx = daysUntil(x), dy = daysUntil(y);
+  if (x === y) return dx === 0 ? 'Payday today (expected)' : dx === 1 ? 'Payday tomorrow (expected)' : (dx < 0 ? 'Was expected ' : 'Expected payday ') + fmtDate(x);
+  if (dy < 0) return `Was expected ${fmtDate(x)} – ${fmtDate(y)}`;
+  if (dx <= 0) return `Payday could be today, latest ${fmtDate(y)}`;
+  return `Expected payday ${fmtDate(x)} – ${fmtDate(y)}`;
+}
 function checkNet(g, j) { // taxes worked out for one paycheck, the way withholding annualizes it
   const m = S().taxMode;
   if (m === 'flat') return g * (1 - Math.min(60, +S().taxPct || 0) / 100);
@@ -256,7 +265,7 @@ function paycheck(j, [a, b]) {
 const prevPeriod = (j, p) => periodFor(j, ymd(addDays(parse(p[0]), -1)));
 function upcomingChecks(j) { // the next paycheck, and the period still being worked if that's a different one
   const cur = periodFor(j, today()), prev = prevPeriod(j, cur);
-  return payday(j, prev[1]) >= today() ? [paycheck(j, prev), paycheck(j, cur)] : [paycheck(j, cur), null];
+  return payRange(j, payday(j, prev[1]))[1] >= today() ? [paycheck(j, prev), paycheck(j, cur)] : [paycheck(j, cur), null];
 }
 const rangeText = c => `${fmtDate(c.a, { month: 'short', day: 'numeric' })} – ${fmtDate(c.b, { month: 'short', day: 'numeric' })}`;
 // The pay schedule is known once the job has a pay period end date (set by hand or by the first confirmed check).
@@ -270,16 +279,16 @@ function unpaidSoFar(j) { // shifts worked after the last confirmed paycheck's p
   return { hours: sum(ss, shiftHours), gross: g, net: checkNet(g, j), count: ss.length, logged: ss.filter(hasActual).length, from: ss.length ? ss.map(s => s.date).sort()[0] : '' };
 }
 function checkCard(j, c, title) {
-  const d = daysUntil(c.pay), paid = paidFor(j, c), name = jobs().length > 1 ? ' · ' + esc(j.name) : '';
+  const [rx, ry] = payRange(j, c.pay), d = daysUntil(rx), paid = paidFor(j, c), name = jobs().length > 1 ? ' · ' + esc(j.name) : '';
   if (paid) return `<div class="check paidcheck">
     <div class="check-top"><span>Paid${name}</span><b>${fmtDate(paid.date)}</b></div>
     <div class="check-amt"><b>${money(paid.amount)}</b><small>you got paid · estimate was ≈ ${money(taxOn() ? c.net : c.gross)}</small></div>
     <small>Pay period ${rangeText(c)} · ${fmtHD(c.hours)}</small>
     <div class="row-btns"><button type="button" class="btn small ghost" data-act="pay-edit" data-id="${esc(paid.id)}">Edit</button></div>
   </div>`;
-  const late = d < 0;
+  const late = daysUntil(ry) < 0; // only after the whole payday window has passed
   return `<div class="check expected${late ? ' late' : ''}">
-    <div class="check-top"><span>${title}${name} · <i>${late ? 'not confirmed yet' : 'expected'}</i></span><b>${d === 0 ? 'Payday today (expected)' : d === 1 ? 'Payday tomorrow (expected)' : (late ? 'Was expected ' : 'Expected payday ') + fmtDate(c.pay)}</b></div>
+    <div class="check-top"><span>${title}${name} · <i>${late ? 'not confirmed yet' : 'expected'}</i></span><b>${rangeLabel(j, c.pay)}</b></div>
     <div class="check-amt"><b>≈ ${money(taxOn() ? c.net : c.gross)}</b><small>${taxOn() ? `estimated take-home · ≈ ${money(c.gross)} before tax` : 'estimated, before tax'}</small></div>
     <small>Pay period ${rangeText(c)} · ${fmtHD(c.hours)} · ${c.logged} of ${c.count} shift${c.count === 1 ? '' : 's'} with actual hours</small>
     <small class="est">Estimate. Your real check may be a little different.</small>
@@ -586,7 +595,12 @@ function renderSettings() {
     <label>How often you're paid <select id="setPayFreq">${Object.entries(PAYF).map(([k, f]) => `<option value="${k}"${payF(j) === k ? ' selected' : ''}>${f.label}</option>`).join('')}</select></label>
     ${payF(j) === 'weekly' || payF(j) === 'biweekly' ? `<label>Last day of a recent pay period <input id="setPeriodEnd" type="date" value="${esc(j.periodEnd || '')}"></label>` : ''}
     <label>Payday is how many days after the period ends? <input id="setPayLag" type="number" min="0" max="31" step="1" inputmode="numeric" value="${esc(j.payLag ?? 5)}"></label>
-    <p class="note">Your pay stub shows the pay period dates and the pay date. ${j.periodEnd || !(payF(j) === 'weekly' || payF(j) === 'biweekly') ? `Your next payday: <b>${fmtDate(upcomingChecks(j)[0].pay)}</b>.` : 'Not set yet. It sets itself when you confirm your first paycheck (press <b>I got paid</b> on the Jobs tab), or type the last day of a pay period from a pay stub here.'}</p>
+    <div class="two">
+      <label>Payday can come up to how many days early? <input id="setPayEarly" type="number" min="0" max="6" step="1" inputmode="numeric" value="${esc(j.payEarly || 0)}"></label>
+      <label>…or how many days late? <input id="setPayLate" type="number" min="0" max="6" step="1" inputmode="numeric" value="${esc(j.payLate || 0)}"></label>
+    </div>
+    <p class="note">If your check can land on any of a few days (say Monday to Wednesday), set these so the app shows a payday range. A check isn't marked "not confirmed yet" until the whole range has passed, and getting paid early or late doesn't move your later paydays.</p>
+    <p class="note">Your pay stub shows the pay period dates and the pay date. ${j.periodEnd || !(payF(j) === 'weekly' || payF(j) === 'biweekly') ? `Your next payday: <b>${(() => { const c = upcomingChecks(j).find(c => c && !paidFor(j, c)) || upcomingChecks(j)[0], [x, y] = payRange(j, c.pay); return x === y ? fmtDate(x) : fmtDate(x) + ' – ' + fmtDate(y); })()}</b>.` : 'Not set yet. It sets itself when you confirm your first paycheck (press <b>I got paid</b> on the Jobs tab), or type the last day of a pay period from a pay stub here.'}</p>
     <h3 class="sub">Usual week</h3>
     <p class="note">"Fill week" adds these scheduled shifts for ${esc(j.name)}: ${fmtH(tplHours)} a week. You add the actual hours each day after you work.</p>
     <div id="tplRows">${tpl.map((r, i) => `<div class="trow">
@@ -721,7 +735,7 @@ function openPay(o) {
   const est = o.a && o.b ? paycheck(j, [o.a, o.b]) : unpaidSoFar(j);
   $('payTitle').textContent = pd ? 'Edit paycheck' : 'I got paid' + (jobs().length > 1 ? ' · ' + j.name : '');
   $('payHint').innerHTML = pd ? 'Change what you got, or delete it if you saved it by mistake.'
-    : `Type the amount that actually reached you. The app estimated ≈ ${money(taxOn() ? est.net : est.gross)}.${schedKnown(j) ? '' : ' This is your first one, so the pay period dates set your pay schedule.'}`;
+    : `Type the amount that actually reached you. The app estimated ≈ ${money(taxOn() ? est.net : est.gross)}.${schedKnown(j) ? '' : ' This is your first one, so its pay period sets your pay schedule. No pay stub handy? Leave the dates empty and the app guesses them.'}`;
   $('pAmount').value = pd ? pd.amount : '';
   $('pAmount').placeholder = (taxOn() ? est.net : est.gross).toFixed(2);
   $('pDate').value = pd ? pd.date : (o.pay && o.pay <= today() ? o.pay : today());
@@ -748,6 +762,10 @@ $('payDlg').addEventListener('close', () => {
     const i = data.paychecks.findIndex(p => p.id === rec.id);
     if (i >= 0) data.paychecks[i] = rec; else data.paychecks.push(rec);
     let msg = `Saved: paid ${money(rec.amount)} on ${fmtDate(rec.date)}`;
+    if (!schedKnown(j) && !rec.b) { // first check, no pay stub dates: guess the period from the usual days between period end and payday
+      rec.b = ymd(addDays(parse(rec.date), -(+j.payLag || 0))); rec.a = ymd(addDays(parse(rec.b), payF(j) === 'weekly' ? -6 : -13));
+      msg += ` (pay period guessed: ${shortDate(rec.a)} – ${shortDate(rec.b)}, fix it in Edit job if your pay stub differs)`;
+    }
     if (!schedKnown(j) && rec.b) { // first check with dates: it sets the pay schedule
       j.periodEnd = rec.b; j.payLag = Math.max(0, Math.min(31, daysUntil(rec.date) - daysUntil(rec.b)));
       S().updatedAt = Date.now();
@@ -938,7 +956,7 @@ $('syncBtn').addEventListener('click', () => { if (sync.token) doSync(); else go
 // settings fields save on change without re-rendering mid-typing
 document.addEventListener('change', e => {
   const t = e.target, s = S();
-  const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0], setPayFreq: ['payFreq', v => v], setPeriodEnd: ['periodEnd', v => v], setPayLag: ['payLag', v => Math.max(0, Math.min(31, Math.round(+v || 0)))] };
+  const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0], setPayFreq: ['payFreq', v => v], setPeriodEnd: ['periodEnd', v => v], setPayLag: ['payLag', v => Math.max(0, Math.min(31, Math.round(+v || 0)))], setPayEarly: ['payEarly', v => Math.max(0, Math.min(6, Math.round(+v || 0)))], setPayLate: ['payLate', v => Math.max(0, Math.min(6, Math.round(+v || 0)))] };
   if (t.id === 'setTaxMode') { s.taxMode = t.value; touchSettings(); render(); return; }
   const map = { setTax: ['taxPct', v => Math.min(60, Math.max(0, +v || 0))], setWeek: ['weekStart', v => +v] };
   if (t.id === 'jobPick') { s.activeJob = t.value; touchSettings(); render(); }

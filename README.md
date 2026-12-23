@@ -56,7 +56,7 @@ Every paycheck starts as **expected**. Nothing counts as paid until you say so:
 2. Type the amount you actually got and the day it came. From your pay stub, add the pay period start and end dates.
 3. Save. The check now shows as **Paid**, next to what the app estimated.
 
-New job and don't know your payday yet? Leave it. The card shows what you've earned so far and says "Payday not known yet". Your first confirmed check, with its pay period dates, sets the pay schedule, and the app works out the next paydays from it. A payday that passes without a confirmation shows as **not confirmed yet**. Tap **Paid** on a check to edit or delete it.
+New job and don't know your payday yet? Leave it. The card shows what you've earned so far and says "Payday not known yet". Your first confirmed check, with its pay period dates, sets the pay schedule, and the app works out the next paydays from it. If your check can land on any of a few days (say Monday to Wednesday), open **Edit job** and set how many days early or late payday can be. The app then shows a payday range, and a check only shows as **not confirmed yet** once the whole range has passed. Getting paid early or late doesn't move later paydays. Tap **Paid** on a check to edit or delete it.
 
 ### 5. Add your bills and subscriptions
 
