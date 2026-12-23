@@ -710,7 +710,7 @@ function twoWeeks() { // which days have a shift, a bill or a payday: dots on ph
   for (const j of jobs()) {
     if (+j.rate && schedKnown(j)) for (let p = periodFor(j, ymd(addDays(ws, -75))), i = 0; i < 60; p = nextPeriod(j, p), i++) {
       const pay = payday(j, p[1]), [x, y] = payRange(j, pay); if (x > end) break;
-      if (y >= t && y >= days[0] && !paidFor(j, { b: p[1], pay })) for (let d = x; d <= y; d = ymd(addDays(parse(d), 1))) if (on[d]) on[d].pay = 1;
+      if (y >= t && y >= days[0] && on[x] && !paidFor(j, { b: p[1], pay })) on[x].pay = 1; // a range shows once, on its first day
     }
     for (const p of jobChecks(j)) if (on[p.date]) on[p.date].pay = 1;
   }
