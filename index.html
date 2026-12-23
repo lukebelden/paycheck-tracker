@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
 <header class="top">
@@ -32,6 +32,7 @@
   <section id="tab-schedule" class="tab" hidden></section>
   <section id="tab-jobs" class="tab" hidden></section>
   <section id="tab-bills" class="tab" hidden></section>
+  <section id="tab-budget" class="tab" hidden></section>
   <section id="tab-settings" class="tab" hidden></section>
 </main>
 
@@ -40,6 +41,7 @@
   <button type="button" data-tab="schedule"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Schedule</button>
   <button type="button" data-tab="jobs"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg>Jobs</button>
   <button type="button" data-tab="bills"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Bills</button>
+  <button type="button" data-tab="budget"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M16 3.5A9 9 0 0 1 20.5 8H16z"/></svg>Budget</button>
   <button type="button" data-tab="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>Settings</button>
 </nav>
 
@@ -99,6 +101,27 @@
   </form>
 </dialog>
 
+<dialog id="ruleDlg">
+  <form method="dialog" id="ruleForm">
+    <h2 id="ruleTitle">Add a rule</h2>
+    <label>Name <input type="text" id="rName" placeholder="e.g. Emergency fund"></label>
+    <label>This money is for
+      <select id="rKind"><option value="save">Saving or paying off debt</option><option value="spend">Spending</option></select>
+    </label>
+    <label>How it works
+      <select id="rHow"><option value="pay">Percent of the paycheck</option><option value="pct">Percent of what's left after bills</option><option value="fixed">Dollars from each paycheck</option></select>
+    </label>
+    <label>Percent or dollars <input type="number" id="rValue" min="0" step="0.01" inputmode="decimal"></label>
+    <p class="calc warn" id="rMsg" role="alert"></p>
+    <div class="actions">
+      <button value="delete" id="rDelete" class="btn danger" formnovalidate>Delete</button>
+      <span></span>
+      <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
+      <button value="save" class="btn">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="payDlg">
   <form method="dialog" id="payForm">
     <h2 id="payTitle">I got paid</h2>
@@ -133,6 +156,6 @@
 </div>
 <div id="toast" role="status" hidden><span id="toastMsg"></span><button type="button" id="toastUndo">Undo</button></div>
 
-<script src="app.js?v=16"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>
