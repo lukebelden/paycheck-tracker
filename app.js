@@ -190,7 +190,7 @@ function setDemo(on) {
   try { if (on) localStorage.setItem(DEMO_FLAG, '1'); else localStorage.removeItem(DEMO_FLAG); } catch (e) { }
   if (!on && lockMeta) { location.reload(); return; } // back to real data: unlock again with the passcode
   if (on) { data = demoData(); persist(); } else data = load();
-  viewWeek = weekOf(new Date());
+  showDay();
   $('demoBar').hidden = !demo; setSyncUI(); go('home');
   if (!on && sync.token) doSync();
   toast(on ? 'Demo mode: everything you see is made up' : 'Back to your own data');
@@ -542,7 +542,10 @@ function budgetPlan(j, which) {
 
 /* ---------- views ---------- */
 const TABS = ['home', 'schedule', 'jobs', 'bills', 'budget', 'settings'];
-let tab = 'home', viewWeek = weekOf(new Date()), billFilter = 'all';
+let tab = 'home', viewWeek = weekOf(new Date()), pickDay = today(), billFilter = 'all';
+const VIEW_KEY = 'pt-schedule'; // week or month, remembered on this device
+let schedView = 'week'; try { if (localStorage.getItem(VIEW_KEY) === 'month') schedView = 'month'; } catch (e) { }
+function showDay(d = today()) { pickDay = d; viewWeek = weekOf(parse(d)); } // the day the Schedule tab is on; its week and month follow from it
 
 function render() {
   for (const t of TABS) $('tab-' + t).hidden = t !== tab;
@@ -702,25 +705,33 @@ function heroCheck(x) {
 
 let calOff = 0; // which two weeks the Home calendar shows, counted in weeks from this one
 const hourText = t => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}${m ? ':' + pad(m) : ''}${h < 12 ? 'a' : 'p'}`; };
-function twoWeeks() { // which days have a shift, a bill or a payday: dots on phones, labels on wide screens
-  const ws = addDays(weekOf(new Date()), 7 * calOff), t = today(), days = [...Array(14)].map((_, i) => ymd(addDays(ws, i))), end = days[13];
-  const on = Object.fromEntries(days.map(d => [d, { shift: [], bill: [], pay: 0 }]));
-  for (const s of shiftsBetween(days[0], end)) on[s.date].shift.push(s.start && s.end ? `${hourText(s.start)}–${hourText(s.end)}` : fmtH(shiftHours(s)));
-  for (const b of live(data.bills)) for (let d = b.next, i = 0; d <= end && i < 400; i++) { if (on[d]) on[d].bill.push(b.name); const n = advance(b, d); if (n <= d) break; d = n; }
+function calDays(days) { // the shifts, unpaid bills and paydays on each of these days
+  const t = today(), first = days[0], end = days[days.length - 1];
+  const on = Object.fromEntries(days.map(d => [d, { shift: [], bill: [], pay: [] }]));
+  for (const s of shiftsBetween(first, end)) on[s.date].shift.push(s);
+  for (const b of live(data.bills)) for (let d = b.next, i = 0; d <= end && i < 400; i++) { if (on[d]) on[d].bill.push(b); const n = advance(b, d); if (n <= d) break; d = n; }
   for (const j of jobs()) {
-    if (+j.rate && schedKnown(j)) for (let p = periodFor(j, ymd(addDays(ws, -75))), i = 0; i < 60; p = nextPeriod(j, p), i++) {
+    if (+j.rate && schedKnown(j)) for (let p = periodFor(j, ymd(addDays(parse(first), -75))), i = 0; i < 60; p = nextPeriod(j, p), i++) {
       const pay = payday(j, p[1]), [x, y] = payRange(j, pay); if (x > end) break;
-      if (y >= t && y >= days[0] && on[x] && !paidFor(j, { b: p[1], pay })) on[x].pay = 1; // a range shows once, on its first day
+      if (y >= t && on[x] && !paidFor(j, { b: p[1], pay })) on[x].pay.push(`${j.name}: ${rangeLabel(j, pay)}`); // a range shows once, on its first day
     }
-    for (const p of jobChecks(j)) if (on[p.date]) on[p.date].pay = 1;
+    for (const p of jobChecks(j)) if (on[p.date]) on[p.date].pay.push(`${j.name}: you got paid ${money(p.amount)}`);
   }
-  const chip = (cls, text) => `<u class="${cls}">${esc(text)}</u>`;
-  return `<div class="cal"><div class="cgrid">${days.slice(0, 7).map(d => `<i>${DAYS[parse(d).getDay()][0]}</i>`).join('')}${days.map(d => {
-    const o = on[d], says = [o.shift.length ? 'shift ' + o.shift.join(', ') : '', o.bill.length ? 'due: ' + o.bill.join(', ') : '', o.pay ? 'payday' : ''].filter(Boolean).join('; ');
-    return `<button type="button" class="${d === t ? 'now' : d < t ? 'past' : ''}" data-act="home-day" data-date="${d}" aria-label="${esc(fmtDate(d))}${says ? ': ' + esc(says) : ''}"><em>${DAYS[parse(d).getDay()]}</em>${parse(d).getDate()}
-      <span class="dots">${o.shift.length ? '<u class="shiftd"></u>' : ''}${o.bill.length ? '<u class="billd"></u>' : ''}${o.pay ? '<u class="payd"></u>' : ''}</span>
-      <span class="chipset">${o.pay ? chip('payd', 'Payday') : ''}${o.shift.map(x => chip('shiftd', x)).join('')}${o.bill.slice(0, 2).map(x => chip('billd', x)).join('')}${o.bill.length > 2 ? chip('billd', `+${o.bill.length - 2} more`) : ''}</span></button>`;
-  }).join('')}</div><p><u class="shiftd"></u>Shift <u class="billd"></u>Bill due <u class="payd"></u>Payday</p></div>`;
+  return on;
+}
+const shiftSpan = s => s.start && s.end ? `${hourText(s.start)}–${hourText(s.end)}` : fmtH(shiftHours(s));
+function dayBtn(d, o, act, cls = '', extra = '') { // one calendar day: dots on phones, labels on wide screens
+  const t = today(), chip = (c, text) => `<u class="${c}">${esc(text)}</u>`, shift = o.shift.map(shiftSpan), bill = o.bill.map(b => b.name);
+  const says = [shift.length ? 'shift ' + shift.join(', ') : '', bill.length ? 'due: ' + bill.join(', ') : '', o.pay.length ? 'payday' : ''].filter(Boolean).join('; ');
+  return `<button type="button" class="${d === t ? 'now' : d < t ? 'past' : ''}${cls}" data-act="${act}" data-date="${d}" aria-label="${esc(fmtDate(d))}${says ? ': ' + esc(says) : ''}"${extra}><em>${DAYS[parse(d).getDay()]}</em>${parse(d).getDate()}
+      <span class="dots">${shift.length ? '<u class="shiftd"></u>' : ''}${bill.length ? '<u class="billd"></u>' : ''}${o.pay.length ? '<u class="payd"></u>' : ''}</span>
+      <span class="chipset">${o.pay.length ? chip('payd', 'Payday') : ''}${shift.map(x => chip('shiftd', x)).join('')}${bill.slice(0, 2).map(x => chip('billd', x)).join('')}${bill.length > 2 ? chip('billd', `+${bill.length - 2} more`) : ''}</span></button>`;
+}
+const CAL_KEY = '<p><u class="shiftd"></u>Shift <u class="billd"></u>Bill due <u class="payd"></u>Payday</p>';
+const calNames = days => days.slice(0, 7).map(d => `<i>${DAYS[parse(d).getDay()][0]}<s>${DAYS[parse(d).getDay()].slice(1)}</s></i>`).join('');
+function twoWeeks() {
+  const ws = addDays(weekOf(new Date()), 7 * calOff), days = [...Array(14)].map((_, i) => ymd(addDays(ws, i))), on = calDays(days);
+  return `<div class="cal"><div class="cgrid">${calNames(days)}${days.map(d => dayBtn(d, on[d], 'home-day')).join('')}</div>${CAL_KEY}</div>`;
 }
 function calHead() {
   const a = addDays(weekOf(new Date()), 7 * calOff);
@@ -790,23 +801,49 @@ function renderHome() {
   </section>` : ''}`;
 }
 
-function renderSchedule() {
-  const ws = viewWeek, a = ymd(ws), b = ymd(addDays(ws, 6)), list = shiftsBetween(a, b), t = today();
+const shiftBtns = ss => ss.map(s => `<div class="shiftwrap"><button type="button" class="shift${hasActual(s) ? '' : ' sched'}" data-act="edit-shift" data-id="${esc(s.id)}">
+        <span>${schedLabel(s) || 'Worked'}</span>
+        <small>${jobs().length > 1 && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}${hasActual(s) ? `<b>${fmtHD(shiftHours(s))} worked</b> · ${money(shiftPay(s))}` : `${fmtH(shiftHours(s))} scheduled · est. ${money(shiftPay(s))}`}${s.note ? ' · ' + esc(s.note) : ''}</small>
+        </button>${canQuickLog(s) ? actualBox(s) : ''}</div>`).join('');
+const schedSum = (list, more) => { // hours and pay for the week or month on screen
   const hrs = sum(list, shiftHours), pay = sum(list, shiftPay);
+  return `<div class="panel weeksum">
+    <div class="three"><div><span>Hours</span><b>${fmtH(hrs)}</b></div><div><span>Before tax</span><b>${money(pay)}</b></div>${taxOn() ? `<div><span>Take-home</span><b>≈ ${money(net(pay))}</b></div>` : `<div><span>Shifts</span><b>${list.length}</b></div>`}</div>
+    ${more(hrs)}${list.filter(hasActual).length} of ${list.length} shift${list.length === 1 ? '' : 's'} with actual hours</p>
+  </div>`;
+};
+const schedNav = (what, title, sub) => `<div class="weeknav">
+    <button type="button" data-act="${what}" data-d="-1" aria-label="Previous ${what}">‹</button>
+    <div><b>${title}</b><small>${sub}</small></div>
+    <button type="button" data-act="${what}" data-d="1" aria-label="Next ${what}">›</button>
+  </div>`;
+function renderSchedule() {
+  $('tab-schedule').innerHTML = `
+  <div class="seg" role="group" aria-label="Show">${[['week', 'Week'], ['month', 'Month']].map(([k, l]) => `<button type="button" class="${schedView === k ? 'on' : ''}" aria-pressed="${schedView === k}" data-act="sched-view" data-v="${k}">${l}</button>`).join('')}</div>
+  ${schedView === 'month' ? monthView() : weekView()}`;
+}
+function monthView() {
+  const p = parse(pickDay), y = p.getFullYear(), m = p.getMonth(), t = today();
+  const days = [...Array(new Date(y, m + 1, 0).getDate())].map((_, i) => ymd(new Date(y, m, i + 1))), on = calDays(days);
+  const list = shiftsBetween(days[0], days[days.length - 1]), isNow = pickDay.slice(0, 7) === t.slice(0, 7);
+  const ws = weekOf(parse(days[0])), blanks = Math.round((parse(days[0]) - ws) / 864e5), o = on[pickDay];
+  return `${schedNav('month', fmtDate(pickDay, { month: 'long' }), isNow ? 'This month' : y)}
+  <section class="card moncard"><div class="cal"><div class="cgrid mon">${calNames([...Array(7)].map((_, i) => ymd(addDays(ws, i))))}${'<b class="blank"></b>'.repeat(blanks)}${days.map(d => dayBtn(d, on[d], 'month-day', d === pickDay ? ' pick' : '', ` aria-pressed="${d === pickDay}"`)).join('')}${'<b class="blank"></b>'.repeat((42 - blanks - days.length) % 7)}</div>${CAL_KEY}</div></section>
+  <section class="card daycard"><div class="sechead"><h2>${fmtDate(pickDay)}${pickDay === t ? ' · Today' : ''}</h2><button type="button" class="btn small" data-act="add-shift" data-date="${pickDay}">Add a shift</button></div>
+    ${o.shift.length ? `<div class="dsh">${shiftBtns(o.shift)}</div>` : '<p class="off">No shifts this day.</p>'}
+    ${o.pay.length || o.bill.length ? `<ul class="dayinfo">${o.pay.map(x => `<li><u class="payd"></u><span>${esc(x)}</span></li>`).join('')}${o.bill.map(b => `<li><u class="billd"></u><span>${esc(b.name)} due</span><b>${money(+b.amount || 0)}</b></li>`).join('')}</ul>` : ''}
+  </section>
+  ${schedSum(list, () => '<p>')}
+  ${isNow ? '' : '<div class="row-btns"><button type="button" class="btn ghost" data-act="month" data-d="0">Back to this month</button></div>'}`;
+}
+function weekView() {
+  const ws = viewWeek, a = ymd(ws), b = ymd(addDays(ws, 6)), list = shiftsBetween(a, b), t = today();
   const goalH = sum(jobs(), j => +j.weeklyHours || 0);
   const isNow = a === ymd(weekOf(new Date()));
   const days = [...Array(7)].map((_, i) => addDays(ws, i));
-  $('tab-schedule').innerHTML = `
-  <div class="weeknav">
-    <button type="button" data-act="week" data-d="-1" aria-label="Previous week">‹</button>
-    <div><b>${fmtDate(a, { month: 'short', day: 'numeric' })} – ${fmtDate(b, { month: 'short', day: 'numeric' })}</b><small>${isNow ? 'This week' : fmtDate(a, { year: 'numeric' })}</small></div>
-    <button type="button" data-act="week" data-d="1" aria-label="Next week">›</button>
-  </div>
-  <div class="panel weeksum">
-    <div class="three"><div><span>Hours</span><b>${fmtH(hrs)}</b></div><div><span>Before tax</span><b>${money(pay)}</b></div>${taxOn() ? `<div><span>Take-home</span><b>≈ ${money(net(pay))}</b></div>` : `<div><span>Shifts</span><b>${list.length}</b></div>`}</div>
-    <i class="gbar"><span style="width:${goalH ? Math.min(100, hrs / goalH * 100) : 0}%"></span></i>
-    <p>${dec(hrs)} of ${fmtH(goalH)} usual hours · ${list.filter(hasActual).length} of ${list.length} shift${list.length === 1 ? '' : 's'} with actual hours</p>
-  </div>
+  return `${schedNav('week', `${fmtDate(a, { month: 'short', day: 'numeric' })} – ${fmtDate(b, { month: 'short', day: 'numeric' })}`, isNow ? 'This week' : fmtDate(a, { year: 'numeric' }))}
+  ${schedSum(list, hrs => `<i class="gbar"><span style="width:${goalH ? Math.min(100, hrs / goalH * 100) : 0}%"></span></i>
+    <p>${dec(hrs)} of ${fmtH(goalH)} usual hours · `)}
   <div class="row-btns">
     ${jobPicker()}
     <button type="button" class="btn${list.length ? ' ghost' : ''}" data-act="fill">Fill usual week</button>
@@ -817,10 +854,7 @@ function renderSchedule() {
     const k = ymd(d), ss = list.filter(s => s.date === k);
     return `<li class="${k === t ? 'today' : ''}">
       <div class="dname"><b>${DAYS[d.getDay()]}</b><span>${d.getDate()}</span></div>
-      <div class="dsh">${ss.map(s => `<div class="shiftwrap"><button type="button" class="shift${hasActual(s) ? '' : ' sched'}" data-act="edit-shift" data-id="${esc(s.id)}">
-        <span>${schedLabel(s) || 'Worked'}</span>
-        <small>${jobs().length > 1 && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}${hasActual(s) ? `<b>${fmtHD(shiftHours(s))} worked</b> · ${money(shiftPay(s))}` : `${fmtH(shiftHours(s))} scheduled · est. ${money(shiftPay(s))}`}${s.note ? ' · ' + esc(s.note) : ''}</small>
-        </button>${canQuickLog(s) ? actualBox(s) : ''}</div>`).join('') || '<span class="off">Off</span>'}</div>
+      <div class="dsh">${shiftBtns(ss) || '<span class="off">Off</span>'}</div>
       <button type="button" class="add" data-act="add-shift" data-date="${k}" aria-label="Add shift on ${DAYS_LONG[d.getDay()]}">+</button>
     </li>`;
   }).join('')}</ul>`;
@@ -1262,7 +1296,7 @@ $('shiftDlg').addEventListener('close', () => {
     };
     const i = data.shifts.findIndex(x => x.id === rec.id);
     if (i >= 0) data.shifts[i] = rec; else data.shifts.push(rec);
-    viewWeek = weekOf(parse(rec.date));
+    showDay(rec.date);
     commit();
   } else if (v === 'delete' && editShiftId) {
     const s = data.shifts.find(x => x.id === editShiftId), prev = { ...s };
@@ -1489,21 +1523,28 @@ document.addEventListener('click', e => {
   else if (act === 'add-bill') openBill(null);
   else if (act === 'quick') { const q = QUICK[+el.dataset.i]; openBill(null, { name: q[0], type: q[1], category: q[2], freq: q[3] }); }
   else if (act === 'filter') { billFilter = el.dataset.f; render(); }
-  else if (act === 'week') { const d = +el.dataset.d; const was = viewWeek; viewWeek = d ? addDays(viewWeek, 7 * d) : weekOf(new Date()); render();
+  else if (act === 'week') { const d = +el.dataset.d; const was = viewWeek; showDay(d ? ymd(addDays(parse(pickDay), 7 * d)) : today()); render();
     if (!calm.matches) document.querySelector('#tab-schedule .days').animate([{ opacity: 0, transform: `translateX(${viewWeek > was ? 40 : -40}px)` }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' }); }
+  else if (act === 'month') {
+    const d = +el.dataset.d, was = pickDay, p = parse(pickDay), to = ymd(new Date(p.getFullYear(), p.getMonth() + d, 1)), t = today();
+    showDay(!d || to.slice(0, 7) === t.slice(0, 7) ? t : to); render();
+    if (!calm.matches) document.querySelector('.cgrid.mon').animate([{ opacity: 0, transform: `translateX(${pickDay > was ? 40 : -40}px)` }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
+  }
+  else if (act === 'month-day') { showDay(el.dataset.date); render(); document.querySelector('.cgrid .pick').focus({ preventScroll: true }); }
+  else if (act === 'sched-view') { schedView = el.dataset.v; try { localStorage.setItem(VIEW_KEY, schedView); } catch (e) { } render(); document.querySelector('#tab-schedule .seg .on').focus({ preventScroll: true }); }
   else if (act === 'fill') fillWeek();
   else if (act === 'copy-week') copyLastWeek();
-  else if (act === 'goto-schedule') { viewWeek = weekOf(new Date()); go('schedule'); fillWeek(); }
+  else if (act === 'goto-schedule') { showDay(); go('schedule'); fillWeek(); }
   else if (act === 'tpl-add' && J()) { J().template.push({ day: 5, start: '09:00', end: '17:00' }); touchSettings(); render(); }
   else if (act === 'tpl-del' && J()) { J().template.splice(+el.dataset.i, 1); touchSettings(); render(); }
   else if (act === 'job-view') { S().activeJob = el.dataset.id; touchSettings(); render(); }
   else if (act === 'job-edit') { openSecs.add('job'); go('settings'); setTimeout(() => { const f = $('setJob'); if (f) f.scrollIntoView({ block: 'center' }); }, 50); }
-  else if (act === 'job-fill') { viewWeek = weekOf(new Date()); fillWeek(); }
+  else if (act === 'job-fill') { showDay(); fillWeek(); }
   else if (act === 'job-open') { S().activeJob = el.dataset.id; touchSettings(); go('jobs'); }
   else if (act === 'cal') { calOff += +el.dataset.d; render(); }
   else if (act === 'theme') setTheme(el.dataset.v);
-  else if (act === 'home-day') { viewWeek = weekOf(parse(el.dataset.date)); go('schedule'); }
-  else if (act === 'home-week') { viewWeek = weekOf(new Date()); go('schedule'); }
+  else if (act === 'home-day') { showDay(el.dataset.date); go('schedule'); }
+  else if (act === 'home-week') { showDay(); go('schedule'); }
   else if (act === 'job-use') { S().activeJob = el.dataset.id; openSecs.add('job'); touchSettings(); render(); }
   else if (act === 'job-add') {
     const j = newJob(jobs().length ? 'Second job' : 'My job'); S().jobs.push(j); S().activeJob = j.id; touchSettings(); toast('Job added. Type its name, rate and usual week below.'); openSecs.add('job'); go('settings');
@@ -1548,7 +1589,7 @@ document.addEventListener('change', e => {
   else if (jobMap[t.id] && J()) { const [k, f] = jobMap[t.id]; J()[k] = f(t.value); touchSettings(); render(); }
   else if (map[t.id]) {
     const [k, f] = map[t.id]; s[k] = f(t.value);
-    if (k === 'weekStart') viewWeek = weekOf(new Date());
+    if (k === 'weekStart') showDay();
     touchSettings();
   } else if (t.dataset.tpl !== undefined && J()) {
     const r = J().template[+t.dataset.tpl];
@@ -1702,7 +1743,7 @@ async function unlock() {
     if (demo) return; // the demo was opened while this was unlocking
     data = mine;
     cryptoKey = key; locked = false; $('lockIn').value = '';
-    $('lockScreen').hidden = true; viewWeek = weekOf(new Date());
+    $('lockScreen').hidden = true; showDay();
     persist(); render(); setSyncUI(); if (sync.token) doSync();
   } catch (e) { $('lockMsg').textContent = 'Wrong passcode. Try again.'; $('lockIn').select(); }
 }
