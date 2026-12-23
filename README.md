@@ -169,6 +169,6 @@ See [SECURITY.md](SECURITY.md) for what to do if a token leaks.
 | `start-local.cmd` | Runs it on your computer safely |
 | `.githooks/`, `.github/`, `.gitignore`, `.private-words.example` | Privacy safeguards |
 
-> **Changing the logo:** replace `icon.svg` (square), then export it as `icon-192.png` (192 px), `icon-512.png` (512 px), `icon-maskable.png` (512 px, no rounded corners, logo in the middle 80%) and `apple-touch-icon.png` (180 px, no rounded corners).
+> **Changing the logo:** replace `icon.svg` (square) and `cash.svg` (the same picture with no background, shown on Home), then export it as `icon-192.png` (192 px), `icon-512.png` (512 px), `icon-maskable.png` (512 px, no rounded corners, logo in the middle 80%) and `apple-touch-icon.png` (180 px, no rounded corners).
 >
 > When you change `app.js` or `style.css`, bump the `?v=` number in `index.html` and the `CACHE` name in `sw.js`, so phones load the new version right away.
