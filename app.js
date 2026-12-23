@@ -326,7 +326,6 @@ function checkCard(j, c, title) {
     <div class="check-top"><span>${title}${name} · <i>${late ? 'not confirmed yet' : 'expected'}</i></span><b>${rangeLabel(j, c.pay)}</b></div>
     <div class="check-amt"><b>≈ ${money(taxOn() ? c.net : c.gross)}</b><small>${taxOn() ? `estimated take-home · ≈ ${money(c.gross)} before tax` : 'estimated, before tax'}</small></div>
     <small>Pay period ${rangeText(c)} · ${fmtHD(c.hours)} · ${c.logged} of ${c.count} shift${c.count === 1 ? '' : 's'} with actual hours</small>
-    <small class="est">Estimate. Your real check may be a little different.</small>
     ${d <= 3 ? `<div class="row-btns"><button type="button" class="btn small" data-act="pay-confirm" data-job="${esc(j.id)}" data-a="${c.a}" data-b="${c.b}" data-pay="${c.pay}">I got paid</button></div>` : ''}
   </div>`;
 }
@@ -429,12 +428,22 @@ function dueDay(s) {
   if (n <= 7) return `<span class="due-soon">Due in ${n} days</span>`;
   return `Due ${fmtDate(s, { month: 'short', day: 'numeric' })}`;
 }
+// One line icon per bill category, drawn on a 24px grid
+const ICONS = {
+  Housing: 'M4 11l8-7 8 7v9H4zM10 20v-6h4v6', Utilities: 'M13 3L5 14h6l-1 7 8-11h-6z', 'Phone & internet': 'M8 3h8v18H8zM11 18h2',
+  Transportation: 'M4 16v-4l2-5h12l2 5v4zM4 12h16M7 16v2M17 16v2', Insurance: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z', Streaming: 'M4 5h16v11H4zM9 20h6M10.5 8.5v4l3.5-2z',
+  Music: 'M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z', Gaming: 'M7 8h10a4 4 0 0 1 4 4v3a2.5 2.5 0 0 1-4.5 1.5L15 15H9l-1.5 1.5A2.5 2.5 0 0 1 3 15v-3a4 4 0 0 1 4-4zM8 10v3M6.5 11.5h3M16 11.5h.01',
+  Software: 'M7 18a4 4 0 0 1-.5-8 6 6 0 0 1 11.5 1.5A3.3 3.3 0 0 1 17.5 18z', Fitness: 'M4 9v6M7 7v10M17 7v10M20 9v6M7 12h10', Food: 'M7 3v7a2 2 0 0 0 4 0V3M9 12v9M17 3c-2 2-3 5-3 9h3zM17 12v9',
+  'Loans & credit': 'M3 6h18v12H3zM3 10h18M7 15h3', Other: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6'
+};
+const icon = c => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[c] || ICONS.Other}"/></svg>`;
 function billRow(b, withPaid) {
-  return `<li class="item" data-act="edit-bill" data-id="${esc(b.id)}" role="button" tabindex="0">
-    <div class="grow"><b>${esc(b.name)}<span class="badge${b.type === 'subscription' ? ' sub' : ''}">${b.type === 'subscription' ? 'Sub' : 'Bill'}</span></b>
-    <small>${dueText(b)} · ${esc((FREQ[b.freq] || FREQ.monthly).label)}${b.autopay ? ' · Autopay' : ''}</small></div>
-    <span class="amt out">${money(+b.amount || 0)}</span>
-    ${withPaid ? `<button type="button" class="paid" data-act="paid" data-id="${esc(b.id)}">Paid</button>` : ''}
+  return `<li class="item bill" data-act="edit-bill" data-id="${esc(b.id)}" role="button" tabindex="0">
+    ${icon(b.category)}
+    <div class="grow"><b>${esc(b.name)}</b>
+    <small>${dueText(b)}${b.freq === 'monthly' || !FREQ[b.freq] ? '' : ' · ' + esc(FREQ[b.freq].label)}${b.autopay ? ' · Autopay' : ''}</small></div>
+    <div class="side"><span class="amt">${money(+b.amount || 0)}</span>
+    ${withPaid ? `<button type="button" class="paid" data-act="paid" data-id="${esc(b.id)}" aria-label="Mark ${esc(b.name)} as paid">Mark paid</button>` : ''}</div>
   </li>`;
 }
 
@@ -532,15 +541,141 @@ let tab = 'home', viewWeek = weekOf(new Date()), billFilter = 'all';
 
 function render() {
   for (const t of TABS) $('tab-' + t).hidden = t !== tab;
-  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  document.querySelectorAll('.tabs button, .gear').forEach(b => {
+    b.classList.toggle('on', b.dataset.tab === tab);
+    if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   if (tab === 'home') renderHome();
   else if (tab === 'schedule') renderSchedule();
   else if (tab === 'jobs') renderJobs();
   else if (tab === 'bills') renderBills();
   else if (tab === 'budget') renderBudget();
   else renderSettings();
+  const entering = tab !== lastTab; lastTab = tab;
+  const at = [...document.querySelectorAll('.tabs button')].findIndex(b => b.dataset.tab === tab), bar = document.querySelector('.tabs');
+  bar.classList.toggle('none', at < 0); if (at >= 0) bar.style.setProperty('--t', at);
+  $('tab-' + tab).classList.toggle('enter', entering); // sections slide in when you open a tab, not every time it redraws
+  if (!locked) moveNumbers($('tab-' + tab), entering);
 }
 
+/* ---------- light or dark (kept on this device only, not synced) ---------- */
+const THEMES = { auto: 'Automatic', light: 'Light', dark: 'Dark' }, THEME_KEY = 'pt-theme';
+let theme = 'auto';
+try { const v = localStorage.getItem(THEME_KEY); if (THEMES[v]) theme = v; } catch (e) { }
+function applyTheme() { document.documentElement.style.colorScheme = theme === 'auto' ? '' : theme; }
+function setTheme(v) {
+  if (!THEMES[v]) return;
+  theme = v; try { localStorage.setItem(THEME_KEY, v); } catch (e) { }
+  applyTheme(); render();
+}
+applyTheme();
+
+/* ---------- motion (all of it is off when the device asks for reduced motion) ---------- */
+let lastTab = '';
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const seen = {}; // last amounts and bar lengths on screen, so a change moves from the old value to the new one
+function moveNumbers(root, entering) {
+  root.querySelectorAll('.hero .big:not(.words), .tile b, .ring b').forEach((el, i) => {
+    const m = el.textContent.match(/^(.*?\$)([\d,]+\.\d\d)$/); if (!m) return;
+    const key = `${tab}#${i}`, to = +m[2].replace(/,/g, ''), from = entering ? 0 : seen[key] ?? to;
+    seen[key] = to;
+    if (calm.matches || from === to) return;
+    const end = el.textContent, t0 = performance.now(), ms = 650;
+    const step = now => {
+      const k = Math.min(1, Math.max(0, (now - t0) / ms)), e = 1 - (1 - k) ** 3;
+      el.textContent = k < 1 ? m[1].slice(0, -1) + money(from + (to - from) * e) : end;
+      if (k < 1 && el.isConnected) requestAnimationFrame(step);
+    };
+    step(t0); requestAnimationFrame(step);
+  });
+  root.querySelectorAll('.gbar span, .bar span, .track span').forEach((el, i) => {
+    const row = el.closest('[data-id]'), key = `${tab}|${row ? row.dataset.id : i}`, to = el.style.width, from = entering ? '0%' : seen[key] ?? to;
+    seen[key] = to;
+    if (!calm.matches && from !== to) el.animate([{ width: from }, { width: to }], { duration: 700, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  });
+}
+const NOTE = '<svg viewBox="0 0 46 26"><rect width="46" height="26" rx="4" fill="#35e878"/><rect x="4" y="4" width="38" height="18" rx="3" fill="#0b8f58"/><circle cx="23" cy="13" r="5" fill="#7af27c"/></svg>';
+const COIN = '<svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="13" fill="#ffd527"/><circle cx="13" cy="13" r="9" fill="#f79a00"/></svg>';
+function cashRain() { // payday, or a savings goal reached
+  if (calm.matches) return;
+  const box = document.createElement('div'); box.className = 'rain'; box.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 28; i++) {
+    const el = document.createElement('i'), coin = i % 3 === 0, r = Math.random;
+    el.innerHTML = coin ? COIN : NOTE; el.style.left = r() * 100 + '%'; el.style.width = (coin ? 24 : 44) + r() * 12 + 'px';
+    const x = r() * 120 - 60, a = r() * 360;
+    el.animate([{ transform: `translate(0,-60px) rotate(${a}deg)` }, { transform: `translate(${x}px,${innerHeight + 80}px) rotate(${a + r() * 540 - 270}deg) rotateX(${coin ? 0 : 540}deg)` }],
+      { duration: 1700 + r() * 1100, delay: r() * 600, easing: 'cubic-bezier(.35,.1,.7,1)', fill: 'both' });
+    box.append(el);
+  }
+  document.body.append(box); setTimeout(() => box.remove(), 3500);
+}
+function ring(parts, label, amount) { // where one paycheck goes
+  const all = sum(parts, x => x[1]); if (!(all > 0)) return '';
+  let at = 0; const on = parts.filter(x => x[1] > 0), gap = on.length > 1 ? 1 : 0;
+  return `<div class="ring"><svg viewBox="0 0 120 120" aria-hidden="true">${on.map(([k, v]) => {
+    const len = v / all * 100, from = at; at += len;
+    return `<circle class="${k}" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="${Math.max(.6, len - gap)} 100" stroke-dashoffset="${-from}"/>`;
+  }).join('')}</svg><div><span>${label}</span><b>${amount}</b></div></div>`;
+}
+
+// A section that stays folded until you tap it. Remembers what's open while the screen redraws.
+const openSecs = new Set();
+const fold = (id, title, sub, body) => `<details class="fold" data-sec="${id}"${openSecs.has(id) ? ' open' : ''}><summary><span><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</span></summary><div class="fold-body">${body}</div></details>`;
+document.addEventListener('toggle', e => {
+  const id = e.target.dataset && e.target.dataset.sec; if (!id) return;
+  if (e.target.open) openSecs.add(id); else openSecs.delete(id);
+}, true);
+const secHead = (title, to, label) => `<div class="sechead"><h2>${title}</h2>${to ? `<button type="button" class="link" data-tab="${to}">${label}</button>` : ''}</div>`;
+
+const inDays = n => n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`;
+const shiftOver = s => { // the scheduled end has passed, so the actual hours can be entered
+  if (s.date !== today()) return s.date < today();
+  const d = new Date(); return !!s.end && !overnight(s) && d.getHours() * 60 + d.getMinutes() >= mins(s.end);
+};
+function homeChecks() { // the next unpaid check of each job, soonest first; jobs with no known payday come last
+  return jobs().filter(j => +j.rate).map(j => {
+    if (!schedKnown(j)) return { j, u: unpaidSoFar(j) };
+    const c = upcomingChecks(j).find(c => c && !paidFor(j, c));
+    return c ? { j, c, on: payRange(j, c.pay) } : null;
+  }).filter(Boolean).sort((a, b) => (a.on ? a.on[0] : '9').localeCompare(b.on ? b.on[0] : '9'));
+}
+function unconfirmed(j) { // the last payday came and went without "I got paid"
+  if (!schedKnown(j)) return null;
+  const n = upcomingChecks(j)[0], c = paycheck(j, prevPeriod(j, [n.a, n.b]));
+  return c.count && !paidFor(j, c) ? c : null;
+}
+const confirmBtn = (j, c, cls = '') => `<button type="button" class="btn small ${cls}" data-act="pay-confirm" data-job="${esc(j.id)}"${c ? ` data-a="${c.a}" data-b="${c.b}" data-pay="${c.pay}"` : ''}>I got paid</button>`;
+function heroCheck(x) {
+  const many = jobs().length > 1 ? ' · ' + esc(x.j.name) : '';
+  if (!x.c) return `<div class="hero cash">
+    <p class="lbl">Next paycheck${many}</p>
+    <p class="big">≈ ${money(taxOn() ? x.u.net : x.u.gross)}</p>
+    <p><b>Payday not known yet</b></p>
+    <p class="sub">${x.u.count ? `Estimated ${taxOn() ? 'take-home' : 'pay before tax'} earned since ${shortDate(x.u.from)}, ${fmtHD(x.u.hours)}.` : 'No unpaid shifts yet.'} When a check comes, press I got paid and the app works out your paydays.</p>
+    ${confirmBtn(x.j, null, 'light')}</div>`;
+  const [a, b] = x.on, d = daysUntil(a);
+  return `<div class="hero cash">
+    <p class="lbl">Next paycheck${many}</p>
+    <p class="big">≈ ${money(taxOn() ? x.c.net : x.c.gross)}</p>
+    <p><b>${a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(b)}`}</b> · ${d < 0 ? 'could be any day now' : inDays(d)}</p>
+    <p class="sub">Estimated ${taxOn() ? 'take-home' : 'pay before tax'} for ${rangeText(x.c)}, ${fmtHD(x.c.hours)}.</p>
+    ${d <= 3 ? confirmBtn(x.j, x.c, 'light') : ''}</div>`;
+}
+
+function twoWeeks() { // this week and next: which days have a shift, a bill or a payday
+  const ws = weekOf(new Date()), t = today(), days = [...Array(14)].map((_, i) => ymd(addDays(ws, i))), end = days[13];
+  const on = Object.fromEntries(days.map(d => [d, { shift: 0, bill: [], pay: 0 }]));
+  for (const s of shiftsBetween(days[0], end)) on[s.date].shift++;
+  for (const b of live(data.bills)) for (let d = b.next, i = 0; d <= end && i < 14; d = advance(b, d), i++) if (on[d]) on[d].bill.push(b.name);
+  for (const j of jobs()) {
+    if (+j.rate && schedKnown(j)) for (const c of upcomingChecks(j)) if (c && !paidFor(j, c)) { const [x, y] = payRange(j, c.pay); for (let d = x; d <= y; d = ymd(addDays(parse(d), 1))) if (on[d]) on[d].pay = 1; }
+    for (const p of jobChecks(j)) if (on[p.date]) on[p.date].pay = 1;
+  }
+  return `<div class="panel cal"><div class="cgrid">${days.slice(0, 7).map(d => `<i>${DAYS[parse(d).getDay()][0]}</i>`).join('')}${days.map(d => {
+    const o = on[d], says = [o.shift ? `${o.shift} shift${o.shift === 1 ? '' : 's'}` : '', o.bill.length ? 'due: ' + o.bill.join(', ') : '', o.pay ? 'payday' : ''].filter(Boolean).join('; ');
+    return `<button type="button" class="${d === t ? 'now' : d < t ? 'past' : ''}" data-act="home-day" data-date="${d}" aria-label="${esc(fmtDate(d))}${says ? ': ' + esc(says) : ''}">${parse(d).getDate()}<span>${o.shift ? '<u class="shiftd"></u>' : ''}${o.bill.length ? '<u class="billd"></u>' : ''}${o.pay ? '<u class="payd"></u>' : ''}</span></button>`;
+  }).join('')}</div><p><u class="shiftd"></u>Shift <u class="billd"></u>Bill due <u class="payd"></u>Payday</p></div>`;
+}
 function renderHome() {
   const ws = weekOf(new Date()), wk = shiftsBetween(ymd(ws), ymd(addDays(ws, 6)));
   const hrs = sum(wk, shiftHours), pay = sum(wk, shiftPay);
@@ -548,47 +683,58 @@ function renderHome() {
   const bills = live(data.bills), billsMo = sum(bills, monthly), left = estMonth - billsMo;
   const pct = estMonth > 0 ? Math.min(100, billsMo / estMonth * 100) : 0;
   const t = today();
-  const next = live(data.shifts).filter(s => s.date >= t).sort(byTime).slice(0, 3);
+  const next = live(data.shifts).filter(s => s.date >= t).sort(byTime).filter(s => hasActual(s) ? s.date > t : !shiftOver(s)).slice(0, 3);
   const soon = ymd(addDays(new Date(), 14));
   const due = bills.filter(b => b.next <= soon).sort((a, b) => a.next.localeCompare(b.next));
   const mStart = t.slice(0, 8) + '01', mEnd = ymd(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0));
   const mShifts = shiftsBetween(mStart, mEnd);
-  const missing = shiftsBetween(ymd(addDays(new Date(), -14)), t).filter(needsActual);
+  const missing = shiftsBetween(ymd(addDays(new Date(), -14)), t).filter(s => !hasActual(s) && shiftOver(s)).sort(byTime).reverse();
+  const checks = homeChecks(), late = jobs().map(j => ({ j, c: unconfirmed(j) })).filter(x => x.c);
+  const many = jobs().length > 1, budget = budgetCard();
 
   $('tab-home').innerHTML = `
-  ${J() && +J().rate ? '' : `<p class="empty" style="margin-top:16px">${J() ? `Set the hourly rate for ${esc(J().name)}` : 'Start by adding your job, hourly rate and usual hours'}. <button type="button" class="btn small" data-tab="settings">Open Settings</button></p>`}
-  <div class="hero">
-    <p class="lbl">This week${jobs().length > 1 ? ', all jobs' : J() ? ' at ' + esc(J().name) : ''}</p>
-    <p class="big">${money(pay)}</p>
-    <p>${fmtH(hrs)} of ${fmtH(goalH)} · full week is ${money(estWeek)}${taxOn() ? ` · about ${money(net(pay))} take-home` : ''}</p>
-    <div class="meter" aria-label="Hours scheduled"><span style="width:${goalH ? Math.min(100, hrs / goalH * 100) : 0}%"></span></div>
+  ${checks.length ? heroCheck(checks[0]) : `<div class="hero cash"><p class="lbl">Welcome</p><p class="big words">${J() ? `What does ${esc(J().name)} pay?` : 'Add your job'}</p>
+    <p class="sub">${J() ? 'Enter your hourly rate' : 'Enter your workplace, hourly rate and usual hours'}, and your next paycheck shows up here.</p>
+    <button type="button" class="btn small light" data-act="${J() ? 'job-edit' : 'job-add'}">${J() ? 'Set my hourly rate' : 'Add a job'}</button></div>`}
+  <div class="tiles">
+    ${budget || `<button type="button" class="tile" data-tab="bills"><span>Bills each month</span><b>${money(billsMo)}</b><small>${bills.length ? `${bills.length} recurring` : 'Add your first one'}</small></button>`}
+    <button type="button" class="tile" data-act="home-week"><span>This week</span><b>${money(pay)}</b><small>${fmtH(hrs)} of ${fmtH(goalH)}, before tax</small>
+      <i class="gbar"><span style="width:${goalH ? Math.min(100, hrs / goalH * 100) : 0}%"></span></i></button>
   </div>
-  <div class="stats">
-    <div class="stat"><span>Monthly pay</span><b class="inc">${money(estMonth)}</b><small>${goalH}h/week${jobs().length > 1 ? `, ${jobs().length} jobs` : ''}${taxOn() ? `, take-home (${taxNote()})` : ', before tax'}</small></div>
-    <div class="stat"><span>Monthly bills</span><b class="out">${money(billsMo)}</b><small>${bills.length} recurring</small></div>
-    <div class="stat"><span>Left over</span><b class="${left < 0 ? 'out' : ''}">${money(left)}</b><small>per month</small></div>
-  </div>
-  ${budgetCard()}
-  ${jobs().map(payCards).join('')}
-  <div class="split"><div class="bar"><span style="width:${pct}%"></span></div>
-    <p>${bills.length ? `${pct.toFixed(0)}% of your monthly pay goes to bills and subscriptions.` : 'Add your bills and subscriptions to see how much of your pay they take.'}
-    ${mShifts.length ? ` This month: ${fmtH(sum(mShifts, shiftHours))}, ${money(sum(mShifts, shiftPay))} gross.` : ''}</p></div>
-  ${missing.length ? `<p class="empty need-box">${missing.length} past shift${missing.length === 1 ? ' needs its' : 's need their'} actual hours. <button type="button" class="btn small" data-act="edit-shift" data-id="${esc(missing[0].id)}">Add for ${fmtDate(missing[0].date, { weekday: 'short', month: 'short', day: 'numeric' })}</button></p>` : ''}
+  <div class="quick"><button type="button" class="btn ghost" data-act="add-shift">+ Shift</button><button type="button" class="btn ghost" data-act="add-bill">+ Bill</button><button type="button" class="btn ghost" data-act="goal-add">+ Goal</button></div>
 
-  <h2>Next shifts</h2>
+  ${missing.length || late.length ? `<h2>To do</h2><ul class="list">${late.map(({ j, c }) => `<li class="item plain todo"><div class="grow"><b>Did you get paid${many ? ' by ' + esc(j.name) : ''}?</b><small>${rangeLabel(j, c.pay)} · ≈ ${money(taxOn() ? c.net : c.gross)}</small></div>${confirmBtn(j, c)}</li>`).join('')}
+    ${missing.slice(0, 3).map(s => `<li class="item todo" data-act="edit-shift" data-id="${esc(s.id)}" role="button" tabindex="0"><div class="grow"><b>How long did you work ${s.date === t ? 'today' : fmtDate(s.date)}?</b><small>${many && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}Scheduled ${schedLabel(s) || fmtH(shiftHours(s))}</small></div>${actualBox(s)}</li>`).join('')}</ul>
+    ${missing.length > 3 ? `<p class="note">${missing.length - 3} more on the Jobs tab.</p>` : ''}` : ''}
+
+  ${jobs().length || bills.length ? `<h2>This week and next</h2>${twoWeeks()}` : ''}
+
+  ${secHead('Next shifts', 'schedule', 'Schedule')}
   ${next.length ? `<ul class="list">${next.map(s => `<li class="item" data-act="edit-shift" data-id="${esc(s.id)}" role="button" tabindex="0">
-      <div class="grow"><b>${fmtDate(s.date)}${jobs().length > 1 && jobName(s.jobId) ? ' · ' + esc(jobName(s.jobId)) : ''}</b><small>${schedLabel(s) ? schedLabel(s) + ' · ' : ''}${hasActual(s) ? fmtHD(shiftHours(s)) + ' worked' : fmtH(shiftHours(s)) + ' scheduled'}</small></div>
-      <span class="amt inc">${money(shiftPay(s))}</span></li>`).join('')}</ul>`
-    : `<p class="empty">No upcoming shifts. <button type="button" class="btn small" data-act="goto-schedule">Fill this week from your template</button></p>`}
+      <div class="grow"><b>${s.date === t ? 'Today' : fmtDate(s.date)}</b><small>${many && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}${schedLabel(s) ? schedLabel(s) + ' · ' : ''}${fmtH(shiftHours(s))}</small></div>
+      <span class="amt">${money(shiftPay(s))}</span></li>`).join('')}</ul>`
+    : `<p class="empty">No upcoming shifts. <button type="button" class="btn small" data-act="goto-schedule">Fill in my usual week</button></p>`}
 
-  <h2>Due in the next 2 weeks</h2>
-  ${due.length ? `<ul class="list">${due.map(b => billRow(b, true)).join('')}</ul>`
-    : `<p class="empty">${bills.length ? 'Nothing due in the next 2 weeks.' : 'No bills yet.'} <button type="button" class="btn small" data-act="add-bill">Add a bill</button></p>`}`;
+  ${secHead('Bills coming up', 'bills', 'All bills')}
+  ${due.length ? `<ul class="list">${due.slice(0, 4).map(b => billRow(b, true)).join('')}</ul>${due.length > 4 ? `<p class="note">${due.length - 4} more due in the next 2 weeks.</p>` : ''}`
+    : `<p class="empty">${bills.length ? 'Nothing due in the next 2 weeks.' : 'No bills yet.'} <button type="button" class="btn small" data-act="add-bill">Add a bill</button></p>`}
+
+  ${checks.length > 1 ? `${secHead('Other paychecks', 'jobs', 'Jobs')}<ul class="list">${checks.slice(1).map(x => `<li class="item" data-act="job-open" data-id="${esc(x.j.id)}" role="button" tabindex="0">
+      <div class="grow"><b>${esc(x.j.name)}</b><small>${x.c ? rangeLabel(x.j, x.c.pay) : 'Payday not known yet'}</small></div>
+      <div class="side"><span class="amt">≈ ${money(taxOn() ? (x.c || x.u).net : (x.c || x.u).gross)}</span>${!x.c || daysUntil(x.on[0]) <= 3 ? confirmBtn(x.j, x.c) : ''}</div></li>`).join('')}</ul>` : ''}
+
+  ${estMonth || billsMo ? `<h2>A usual month</h2>
+  <div class="panel month">
+    <div class="three"><div><span>Pay</span><b>≈ ${money(estMonth)}</b></div><div><span>Bills</span><b>${money(billsMo)}</b></div><div><span>Left over</span><b class="${left < 0 ? 'out' : 'inc'}">≈ ${money(left)}</b></div></div>
+    <div class="bar"><span style="width:${pct}%"></span></div>
+    <p>${bills.length ? `Bills take ${pct.toFixed(0)}% of your pay${taxOn() ? ' after tax' : ' before tax'}.` : 'Add your bills to see how much of your pay they take.'}${mShifts.length ? ` So far this month's shifts come to ${fmtH(sum(mShifts, shiftHours))} and ${money(sum(mShifts, shiftPay))} before tax.` : ''}</p>
+  </div>` : ''}`;
 }
 
 function renderSchedule() {
   const ws = viewWeek, a = ymd(ws), b = ymd(addDays(ws, 6)), list = shiftsBetween(a, b), t = today();
   const hrs = sum(list, shiftHours), pay = sum(list, shiftPay);
+  const goalH = sum(jobs(), j => +j.weeklyHours || 0);
   const isNow = a === ymd(weekOf(new Date()));
   const days = [...Array(7)].map((_, i) => addDays(ws, i));
   $('tab-schedule').innerHTML = `
@@ -597,15 +743,15 @@ function renderSchedule() {
     <div><b>${fmtDate(a, { month: 'short', day: 'numeric' })} – ${fmtDate(b, { month: 'short', day: 'numeric' })}</b><small>${isNow ? 'This week' : fmtDate(a, { year: 'numeric' })}</small></div>
     <button type="button" data-act="week" data-d="1" aria-label="Next week">›</button>
   </div>
-  <div class="stats">
-    <div class="stat"><span>Hours</span><b>${fmtH(hrs)}</b><small>${dec(hrs)} h · ${list.filter(hasActual).length} of ${list.length} logged · goal ${fmtH(sum(jobs(), j => +j.weeklyHours || 0))}</small></div>
-    <div class="stat"><span>Gross pay</span><b class="inc">${money(pay)}</b><small>${list.length} shift${list.length === 1 ? '' : 's'}</small></div>
-    <div class="stat"><span>${taxOn() ? 'Take-home' : 'Days worked'}</span><b>${taxOn() ? money(net(pay)) : new Set(list.map(s => s.date)).size}</b><small>${taxOn() ? taxNote() : 'this week'}</small></div>
+  <div class="panel weeksum">
+    <div class="three"><div><span>Hours</span><b>${fmtH(hrs)}</b></div><div><span>Before tax</span><b>${money(pay)}</b></div>${taxOn() ? `<div><span>Take-home</span><b>≈ ${money(net(pay))}</b></div>` : `<div><span>Shifts</span><b>${list.length}</b></div>`}</div>
+    <i class="gbar"><span style="width:${goalH ? Math.min(100, hrs / goalH * 100) : 0}%"></span></i>
+    <p>${dec(hrs)} of ${fmtH(goalH)} usual hours · ${list.filter(hasActual).length} of ${list.length} shift${list.length === 1 ? '' : 's'} with actual hours</p>
   </div>
   <div class="row-btns">
     ${jobPicker()}
+    <button type="button" class="btn${list.length ? ' ghost' : ''}" data-act="fill">Fill usual week</button>
     <button type="button" class="btn ghost" data-act="copy-week">Copy last week</button>
-    <button type="button" class="btn" data-act="fill">${J() ? 'Fill week: ' + esc(J().name) : 'Fill week from template'}</button>
     ${isNow ? '' : '<button type="button" class="btn ghost" data-act="week" data-d="0">Back to this week</button>'}
   </div>
   <ul class="days">${days.map(d => {
@@ -615,7 +761,7 @@ function renderSchedule() {
       <div class="dsh">${ss.map(s => `<div class="shiftwrap"><button type="button" class="shift${hasActual(s) ? '' : ' sched'}" data-act="edit-shift" data-id="${esc(s.id)}">
         <span>${schedLabel(s) || 'Worked'}</span>
         <small>${jobs().length > 1 && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}${hasActual(s) ? `<b>${fmtHD(shiftHours(s))} worked</b> · ${money(shiftPay(s))}` : `${fmtH(shiftHours(s))} scheduled · est. ${money(shiftPay(s))}`}${s.note ? ' · ' + esc(s.note) : ''}</small>
-        ${needsActual(s) ? '<em class="need">Add actual hours</em>' : ''}</button>${canQuickLog(s) ? actualBox(s) : ''}</div>`).join('') || '<span class="off">Off</span>'}</div>
+        </button>${canQuickLog(s) ? actualBox(s) : ''}</div>`).join('') || '<span class="off">Off</span>'}</div>
       <button type="button" class="add" data-act="add-shift" data-date="${k}" aria-label="Add shift on ${DAYS_LONG[d.getDay()]}">+</button>
     </li>`;
   }).join('')}</ul>`;
@@ -628,17 +774,20 @@ function renderBills() {
   const cats = {};
   for (const b of all) cats[b.category || 'Other'] = (cats[b.category || 'Other'] || 0) + monthly(b);
   const catList = Object.entries(cats).sort((a, b) => b[1] - a[1]), top = catList.length ? catList[0][1] : 1;
+  const soon = ymd(addDays(new Date(), 14));
+  const quick = `<div class="chips" aria-label="Common bills">${QUICK.map((q, i) => `<button type="button" data-act="quick" data-i="${i}">+ ${esc(q[0])}</button>`).join('')}</div>`;
+  const group = (title, l) => l.length ? `<h2>${title}</h2><ul class="list">${l.map(b => billRow(b, true)).join('')}</ul>` : '';
   $('tab-bills').innerHTML = `
-  <div class="stats">
-    <div class="stat"><span>Per month</span><b class="out">${money(mo)}</b><small>${all.length} recurring</small></div>
-    <div class="stat"><span>Per year</span><b>${money(mo * 12)}</b><small>all bills</small></div>
-    <div class="stat"><span>Subscriptions</span><b>${money(sum(subs, monthly))}</b><small>${subs.length} per month</small></div>
+  <div class="tiles">
+    <div class="tile"><span>Each month</span><b>${money(mo)}</b><small>${money(mo * 12)} a year</small></div>
+    <div class="tile"><span>Subscriptions</span><b>${money(sum(subs, monthly))}</b><small>${subs.length} of your ${all.length} bills</small></div>
   </div>
-  <div class="row-btns"><button type="button" class="btn" data-act="add-bill">Add bill or subscription</button></div>
-  <div class="chips" aria-label="Quick add">${QUICK.map((q, i) => `<button type="button" data-act="quick" data-i="${i}">+ ${esc(q[0])}</button>`).join('')}</div>
-  <div class="seg" role="tablist">${[['all', 'All'], ['subscription', 'Subscriptions'], ['bill', 'Bills']].map(([k, l]) => `<button type="button" class="${billFilter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}</button>`).join('')}</div>
-  <h2>${billFilter === 'all' ? 'Everything' : billFilter === 'bill' ? 'Bills' : 'Subscriptions'}, by due date</h2>
-  ${shown.length ? `<ul class="list">${shown.map(b => billRow(b, true)).join('')}</ul>` : '<p class="empty">Nothing here yet. Use the buttons above to add one.</p>'}
+  <div class="row-btns"><button type="button" class="btn wide" data-act="add-bill">+ Add a bill or subscription</button></div>
+  ${all.length ? fold('quick-bills', 'Common bills', 'Start from a ready-made one', quick) : quick}
+  ${all.length ? `<div class="seg">${[['all', 'All'], ['bill', 'Bills'], ['subscription', 'Subscriptions']].map(([k, l]) => `<button type="button" class="${billFilter === k ? 'on' : ''}" aria-pressed="${billFilter === k}" data-act="filter" data-f="${k}">${l}</button>`).join('')}</div>` : ''}
+  ${group('Due soon', shown.filter(b => b.next <= soon))}
+  ${group('Later', shown.filter(b => b.next > soon))}
+  ${shown.length ? '' : `<p class="empty" style="margin-top:14px">${all.length ? 'Nothing here yet.' : 'No bills yet. Tap a common one above, or add your own.'}</p>`}
   ${catList.length ? `<h2>Where it goes each month</h2><div class="cats">${catList.map(([c, v]) => `<div class="cat"><span>${esc(c)}</span><div class="track"><span style="width:${v / top * 100}%"></span></div><b>${money(v)}</b></div>`).join('')}</div>` : ''}`;
 }
 
@@ -661,21 +810,21 @@ function usePreset(k) {
 function budgetCard() { // short version for Home
   const j = budJob(); if (!j || !schedKnown(j)) return '';
   const p = budgetPlan(j, 'cur'); if (!p.hasCur) return '';
-  return `<button type="button" class="budcard" data-act="bud-open"><span>${p.left < 0 ? 'Short for bills' : 'Left to spend'} until ${fmtDate(p.to)}</span>
+  return `<button type="button" class="tile" data-act="bud-open"><span>${p.left < 0 ? 'Short for bills' : 'Left to spend'}</span>
     <b class="${p.left < 0 ? 'out' : ''}">${p.c.paid && p.others.every(o => o.paid) ? '' : '≈ '}${money(p.left < 0 ? -p.left : p.spend)}</b>
-    <small>${money(p.due)} for bills${p.hold ? ` · ${money(p.hold)} held for the next ones` : ''} · ${money(p.save)} to set aside</small></button>`;
+    <small>${p.left < 0 ? 'See what can wait' : `until ${fmtDate(p.to)}, after bills and savings`}</small></button>`;
 }
 function renderBudget() {
   const j = budJob(), rules = BUD().rules;
   const preset = presetOf();
-  const rulesHtml = `<h2>Your rules</h2>
+  const rulesHtml = fold('rules', 'How your money is split', preset ? `Using ${preset}. Tap to change it` : 'Using your own rules. Tap to change them', `
   <label>Start from a common rule <select id="budPreset">${preset ? '' : '<option value="" selected>My own rules</option>'}${Object.keys(PRESETS).map(k => `<option value="${k}"${k === preset ? ' selected' : ''}>${k}${k === '50/30/20' ? ' (most common)' : ''}</option>`).join('')}</select></label>
   <p class="note">${preset ? PRESETS[preset].note + ' Tap a rule to change it.' : 'Pick a common rule to start over from it, or keep changing your own.'} Bills are always covered first.</p>
   <ul class="list">${rules.map(r => `<li class="item" data-act="rule-edit" data-id="${esc(r.id)}" role="button" tabindex="0">
       <div class="grow"><b>${esc(r.name)}<span class="badge${r.kind === 'save' ? ' save' : ''}">${r.kind === 'save' ? 'Set aside' : 'Spending'}</span></b><small>${ruleText(r)}</small></div>
       <span class="amt">${r.how === 'fixed' ? money(+r.value || 0) : (+r.value || 0) + '%'}</span></li>`).join('')}
     </ul>
-  <div class="row-btns"><button type="button" class="btn" data-act="rule-add">Add a rule</button></div>`;
+  <div class="row-btns"><button type="button" class="btn" data-act="rule-add">Add a rule</button></div>`);
   if (!j || !schedKnown(j)) {
     $('tab-budget').innerHTML = `<h2>Budget</h2><p class="empty">${j ? `The budget needs to know when ${esc(j.name)} pays you. Confirm your first paycheck and it fills in.` : 'Add your job first, so the budget knows your paychecks.'}
       <button type="button" class="btn small" ${j ? `data-act="pay-confirm" data-job="${esc(j.id)}">I got paid` : 'data-act="job-add">Add a job'}</button></p>${goalsHtml()}${rulesHtml}`;
@@ -698,7 +847,7 @@ function renderBudget() {
   ${short && wait.length ? `<p class="empty need-box">These can wait for the paycheck after this one: ${wait.map(b => `${esc(b.name)} (${money(b.amount)}, pay by ${fmtDate(b.by)})`).join(', ')}.</p>` : ''}
   ${short && isCur ? '<p class="empty need-box">If you held money back from your last paycheck, this is what it was for. Your rules start again once bills are covered.</p>' : ''}
   <h2>Where it goes</h2>
-  <div class="budbar" aria-hidden="true">${parts.filter(x => x[1] > 0).map(([k, v]) => `<span class="${k}" style="flex:${v}"></span>`).join('')}</div>
+  ${ring(parts, 'Coming in', ap + money(p.income))}
   <ul class="blines">
     ${line('none', `${esc(j.name)} paycheck`, p.c.paid ? `Paid ${fmtDate(p.c.paid.date)}, your real take-home` : `Estimate${isCur ? ', not confirmed yet' : `, expected ${payRange(j, p.c.pay).filter((d, i, a) => a.indexOf(d) === i).map(d => fmtDate(d)).join(' – ')}`}${taxOn() ? '' : ', before tax'}${p.c.usual ? '. Uses your usual hours for weeks not on your schedule' : ''}`, `${p.c.paid ? '' : '≈ '}${money(p.c.amount)}`)}
     ${p.others.map(o => line('none', `${esc(o.name)} paycheck`, o.paid ? `Paid ${fmtDate(o.date)}` : `Estimate, by ${fmtDate(o.date)}`, `${o.paid ? '' : '≈ '}${money(o.amount)}`)).join('')}
@@ -711,10 +860,9 @@ function renderBudget() {
   ${!taxOn() && !p.c.paid ? '<p class="note">Estimates are before tax, so the real amount will be lower. Turn on a tax estimate in Settings.</p>' : ''}
   ${unknown.length ? `<p class="note">Not counted yet: ${unknown.map(x => esc(x.name)).join(', ')}. Its payday isn't known.</p>` : ''}
   ${goalsHtml()}
-  ${rulesHtml}
-  <h2>Bills this paycheck covers</h2>
-  ${p.bills.length ? `<ul class="blines">${p.bills.map(b => `<li class="bline"><div><b>${esc(b.name)}</b><small>${b.paid ? '✓ Paid' : (b.by < today() ? 'Overdue, was due ' : b.due < today() ? 'Was due ' : 'Due ') + fmtDate(b.due) + (b.by > b.due && b.by >= today() ? ', pay by ' + fmtDate(b.by) : '')}</small></div><span class="amt">${money(b.amount)}</span></li>`).join('')}</ul>`
-    : `<p class="empty">No bills due by ${fmtDate(p.to)}. <button type="button" class="btn small" data-act="add-bill">Add a bill</button></p>`}`;
+  ${fold('covered', 'Bills this paycheck covers', p.bills.length ? `${p.bills.length} due by ${fmtDate(p.to)}, ${money(p.due)}` : 'None', p.bills.length ? `<ul class="blines">${p.bills.map(b => `<li class="bline"><div><b>${esc(b.name)}</b><small>${b.paid ? '✓ Paid' : (b.by < today() ? 'Overdue, was due ' : b.due < today() ? 'Was due ' : 'Due ') + fmtDate(b.due) + (b.by > b.due && b.by >= today() ? ', pay by ' + fmtDate(b.by) : '')}</small></div><span class="amt">${money(b.amount)}</span></li>`).join('')}</ul>`
+    : `<p class="empty">No bills due by ${fmtDate(p.to)}. <button type="button" class="btn small" data-act="add-bill">Add a bill</button></p>`)}
+  ${rulesHtml}`;
 }
 /* ---------- savings goals ---------- */
 const GOAL_IDEAS = [['Emergency fund', 500], ['Car repair', ''], ['Vacation', ''], ['New phone', ''], ['Moving out', '']];
@@ -811,7 +959,7 @@ $('goalMoneyDlg').addEventListener('close', () => {
   const v = $('goalMoneyDlg').returnValue; $('goalMoneyDlg').returnValue = '';
   const g = data.goals.find(x => x.id === moneyGoalId); if (v !== 'save' || !g) return;
   const out = $('gmKind').value === 'out', before = goalSaved(g.id), d = addDeposit(g.id, (out ? -1 : 1) * +$('gmAmount').value, $('gmDate').value), now = goalSaved(g.id);
-  commit();
+  commit(); if (!out && before < g.target && now >= g.target) cashRain();
   toast(!out && before < g.target && now >= g.target ? `You reached your ${g.name} goal!` : `${g.name}: ${money(now)} saved`, () => { Object.assign(d, { deleted: true, updatedAt: Date.now() }); commit(); });
 });
 
@@ -892,7 +1040,7 @@ function renderJobs() {
     <p>${money(+j.rate || 0)} an hour · usual week ${fmtH(+j.weeklyHours || 0)} (${money((+j.rate || 0) * (+j.weeklyHours || 0))})</p>
     <div class="row-btns">
       <button type="button" class="btn" data-act="add-shift">Add shift</button>
-      <button type="button" class="btn ghost" data-act="job-fill">Fill this week</button>
+      <button type="button" class="btn ghost" data-act="job-fill">Fill usual week</button>
       <button type="button" class="btn ghost" data-act="job-edit">Edit job</button>
     </div>
   </div>
@@ -901,21 +1049,21 @@ function renderJobs() {
     <div class="stat"><span>This month</span><b>${fmtH(sum(mo, shiftHours))}</b><small>${dec(sum(mo, shiftHours))} h · ${money(sum(mo, shiftPay))}</small></div>
     <div class="stat"><span>Total worked</span><b>${fmtH(wh)}</b><small>${dec(wh)} h · ${money(sum(worked, shiftPay))} earned</small></div>
   </div>
-  <div class="stats">
-    <div class="stat"><span>Shifts worked</span><b>${worked.length}</b><small>all time</small></div>
-    <div class="stat"><span>Average shift</span><b>${worked.length ? fmtH(wh / worked.length) : '–'}</b><small>actual time</small></div>
-    <div class="stat"><span>This year</span><b>${fmtH(sum(yr, shiftHours))}</b><small>${money(sum(yr, shiftPay))}${taxOn() || jobChecks(j).length ? `, ~${money(yearTakeHome(j, yr))} take-home` : ''}</small></div>
-  </div>
-  ${missing.length ? `<h2>Needs actual hours</h2><ul class="list">${missing.map(s => row(s, `<span class="due-soon">Add actual hours</span>`)).join('')}</ul>` : ''}
+  ${missing.length ? `<h2>Add your hours</h2><ul class="list">${missing.map(s => row(s, '<span class="due-soon">How long did you work?</span>')).join('')}</ul>` : ''}
   <h2>Paychecks</h2>
   ${payCards(j)}
+  <p class="note">≈ means an estimate. Your real check may be a little different.</p>
   ${pastChecks(j)}
   <h2>Schedule</h2>
   ${upcoming.length ? `<ul class="list">${upcoming.map(s => row(s, hasActual(s) ? `${fmtH(shiftHours(s))} worked` : `${fmtH(shiftHours(s))} scheduled`)).join('')}</ul>`
-    : `<p class="empty">Nothing scheduled yet. Tap <b>Fill this week</b> or <b>Add shift</b>.</p>`}
-  <h2>Recently worked</h2>
-  ${recent.length ? `<ul class="list">${recent.map(s => row(s, `<b>${fmtHD(shiftHours(s))} worked</b>`)).join('')}</ul>`
-    : '<p class="empty">No actual hours logged yet. After a shift, tap it and enter the hours you worked.</p>'}`;
+    : `<p class="empty">Nothing scheduled yet. Tap <b>Fill usual week</b> or <b>Add shift</b>.</p>`}
+  ${fold('recent', 'Recently worked', recent.length ? `Your last ${recent.length === 1 ? 'shift' : recent.length + ' shifts'}` : 'Nothing yet', recent.length ? `<ul class="list">${recent.map(s => row(s, `<b>${fmtHD(shiftHours(s))} worked</b>`)).join('')}</ul>`
+    : '<p class="empty">No actual hours logged yet. After a shift, tap it and enter the hours you worked.</p>')}
+  ${fold('totals', 'More totals', 'Shifts, average length and this year', `<div class="stats">
+    <div class="stat"><span>Shifts worked</span><b>${worked.length}</b><small>all time</small></div>
+    <div class="stat"><span>Average shift</span><b>${worked.length ? fmtH(wh / worked.length) : '–'}</b><small>actual time</small></div>
+    <div class="stat"><span>This year</span><b>${fmtH(sum(yr, shiftHours))}</b><small>${money(sum(yr, shiftPay))}${taxOn() || jobChecks(j).length ? `, ~${money(yearTakeHome(j, yr))} take-home` : ''}</small></div>
+  </div>`)}`;
 }
 
 function renderSettings() {
@@ -929,9 +1077,7 @@ function renderSettings() {
       <span class="amt inc">${money((+x.rate || 0) * (+x.weeklyHours || 0))}<small>/week</small></span></li>`).join('')}</ul>`
     : '<p class="empty">No jobs yet. Add one to start tracking shifts and pay.</p>'}
   <div class="row-btns"><button type="button" class="btn" data-act="job-add">Add a job</button></div>
-  ${j ? `
-  <h2>Edit ${esc(j.name)}</h2>
-  <div class="panel">
+  ${j ? fold('job', `Edit ${esc(j.name)}`, 'Name, rate, payday and usual week', `
     <label>Workplace <input id="setJob" value="${esc(j.name)}"></label>
     <div class="two">
       <label>Hourly rate ($) <input id="setRate" type="number" step="0.01" min="0" inputmode="decimal" value="${esc(j.rate)}"></label>
@@ -947,33 +1093,31 @@ function renderSettings() {
       <label>…or how many days late? <input id="setPayLate" type="number" min="0" max="6" step="1" inputmode="numeric" value="${esc(j.payLate || 0)}"></label>
     </div>
     <p class="note">If your check can land on any of a few days (say Monday to Wednesday), set these so the app shows a payday range. A check isn't marked "not confirmed yet" until the whole range has passed, and getting paid early or late doesn't move your later paydays.</p>
-    <p class="note">Your pay stub shows the pay period dates and the pay date. ${j.periodEnd || !(payF(j) === 'weekly' || payF(j) === 'biweekly') ? `Your next payday: <b>${(() => { const c = upcomingChecks(j).find(c => c && !paidFor(j, c)) || upcomingChecks(j)[0], [x, y] = payRange(j, c.pay); return x === y ? fmtDate(x) : fmtDate(x) + ' – ' + fmtDate(y); })()}</b>.` : 'Not set yet. It sets itself when you confirm your first paycheck (press <b>I got paid</b> on the Jobs tab), or type the last day of a pay period from a pay stub here.'}</p>
+    <p class="note">Your pay stub shows the pay period dates and the pay date. ${j.periodEnd || !(payF(j) === 'weekly' || payF(j) === 'biweekly') ? `Your next payday: <b>${(() => { const c = upcomingChecks(j).find(c => c && !paidFor(j, c)) || upcomingChecks(j)[0], [x, y] = payRange(j, c.pay); return x === y ? fmtDate(x) : fmtDate(x) + ' – ' + fmtDate(y); })()}</b>.` : 'Not set yet. It sets itself when you confirm your first paycheck (press <b>I got paid</b> on Home), or type the last day of a pay period from a pay stub here.'}</p>
     <h3 class="sub">Usual week</h3>
-    <p class="note">"Fill week" adds these scheduled shifts for ${esc(j.name)}: ${fmtH(tplHours)} a week. You add the actual hours each day after you work.</p>
+    <p class="note">"Fill usual week" adds these scheduled shifts for ${esc(j.name)}: ${fmtH(tplHours)} a week. You add the actual hours each day after you work.</p>
     <div id="tplRows">${tpl.map((r, i) => `<div class="trow">
       <label>Day <select data-tpl="${i}" data-k="day">${DAYS.map((d, k) => `<option value="${k}"${+r.day === k ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
       <label>Start <input type="time" data-tpl="${i}" data-k="start" value="${esc(r.start)}"></label>
       <label>End <input type="time" data-tpl="${i}" data-k="end" value="${esc(r.end)}"></label>
       <button type="button" data-act="tpl-del" data-i="${i}" aria-label="Remove">×</button></div>`).join('')}</div>
     <div class="row-btns"><button type="button" class="btn ghost small" data-act="tpl-add">Add a day</button>
-      <button type="button" class="btn danger" data-act="job-del">Delete this job</button></div>
-  </div>` : ''}
+      <button type="button" class="btn danger" data-act="job-del">Delete this job</button></div>`) : ''}
+  <h2>Look</h2>
+  <div class="seg" style="margin-top:0">${Object.entries(THEMES).map(([k, l]) => `<button type="button" class="${theme === k ? 'on' : ''}" aria-pressed="${theme === k}" data-act="theme" data-v="${k}">${l}</button>`).join('')}</div>
+  <p class="note">Automatic follows your phone or computer.</p>
+  <h2>App</h2>
 
-  <h2>Taxes</h2>
-  <div class="panel">
+  ${fold('taxes', 'Taxes', esc(TAX_MODES[s.taxMode] || ''), `
     <label>How to handle taxes <select id="setTaxMode">${Object.entries(TAX_MODES).map(([k, l]) => `<option value="${k}"${s.taxMode === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     ${s.taxMode === 'flat' ? `<label>Percent taken out of each paycheck <input id="setTax" type="number" step="0.5" min="0" max="60" inputmode="decimal" value="${esc(s.taxPct)}"></label>
       <p class="note">Tip: divide the total taxes on a recent pay stub by its gross pay.</p>` : ''}
     ${s.taxMode === 'or' || s.taxMode === 'fed' ? taxTable() : ''}
-  </div>
-
-  <h2>Calendar</h2>
-  <div class="panel">
+  `)}
+  ${fold('calendar', 'Calendar', `Week starts on ${DAYS_LONG[+s.weekStart] || 'Sunday'}`, `
     <label>Week starts on <select id="setWeek">${DAYS_LONG.map((d, i) => `<option value="${i}"${+s.weekStart === i ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
-  </div>
-
-  <h2>Sync between phone and computer</h2>
-  <div class="panel">
+  `)}
+  ${fold('sync', 'Sync between phone and computer', demo ? 'Paused in demo mode' : sync.token ? 'On' : 'Off', `
     ${demo ? '<p class="note"><b>Sync is paused while demo mode is on.</b></p>' : ''}
     ${sync.token ? `
       <p>Connected. Your data is saved to a private GitHub Gist and stays in step on every device you connect.</p>
@@ -988,28 +1132,23 @@ function renderSettings() {
       <label>GitHub token <input id="tokenIn" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_..."></label>
       <div class="row-btns"><button type="button" class="btn" data-act="sync-on">Connect</button></div>
       <p class="status" id="syncStatus">${esc(syncMsg)}</p>`}
-  </div>
-
-  <h2>Passcode lock</h2>
-  <div class="panel">${lockPanel()}</div>
-
-  <h2>Demo mode</h2>
-  <div class="panel">
+  `)}
+  ${fold('lock', 'Passcode lock', lockMeta ? 'On' : 'Off', `${lockPanel()}`)}
+  ${fold('demo', 'Demo mode', demo ? 'On' : 'Try the app with made-up data', `
     <p>${demo ? 'You are looking at made-up data. Changes here stay in the demo and never sync. Your real data is untouched.' : 'Try the app with made-up jobs, shifts and bills. Your real data is kept aside and nothing from the demo syncs.'}</p>
     <div class="row-btns">${demo
       ? '<button type="button" class="btn" data-act="demo-off">Exit demo</button><button type="button" class="btn ghost" data-act="demo-reset">Reset demo data</button>'
       : '<button type="button" class="btn ghost" data-act="demo-on">Start demo mode</button>'}</div>
-  </div>
-
-  <h2>Backup</h2>
-  <div class="panel">
+  `)}
+  ${fold('backup', 'Backup', 'Download, restore or erase your data', `
     <div class="row-btns">
       <button type="button" class="btn ghost" data-act="export">Download backup</button>
       <label class="btn ghost" style="margin:0;color:var(--ink)">Restore from backup<input type="file" id="importIn" accept="application/json,.json" hidden></label>
       <button type="button" class="btn danger" data-act="reset">Erase all data on this device</button>
     </div>
     <p class="note">Restoring merges the backup with what is already here.</p>
-  </div>`;
+  `)}
+`;
 }
 
 /* ---------- dialogs ---------- */
@@ -1119,7 +1258,8 @@ $('payDlg').addEventListener('close', () => {
       S().updatedAt = Date.now();
       msg += `. Next payday: ${fmtDate(payday(j, periodFor(j, ymd(addDays(parse(rec.b), 1)))[1]))}`;
     }
-    commit(); toast(msg);
+    const isNew = !payEdit.id;
+    commit(); toast(msg); if (isNew) cashRain();
   } else if (v === 'delete' && payEdit.id) {
     const p = data.paychecks.find(x => x.id === payEdit.id), prev = { ...p };
     Object.assign(p, { deleted: true, updatedAt: Date.now() }); commit();
@@ -1238,14 +1378,21 @@ function copyLastWeek() { // copies last week's scheduled times into empty days 
   toast(added.length ? `Copied ${added.length} shift${added.length === 1 ? '' : 's'} from last week` : 'Those days already have shifts',
     added.length ? () => { for (const r of added) Object.assign(r, { deleted: true, updatedAt: Date.now() }); commit(); } : null);
 }
-function markPaid(id) {
+function markPaid(id, btn) {
   const b = data.bills.find(x => x.id === id); if (!b) return;
   const prev = { next: b.next, lastPaid: b.lastPaid, history: (b.history || []).slice() };
   b.history = [{ date: today(), amount: +b.amount || 0, due: b.next }, ...(b.history || [])].slice(0, 24);
   b.lastPaid = today();
   b.next = advance(b, b.next);
   b.updatedAt = Date.now();
-  commit();
+  const row = btn && btn.closest('li');
+  if (row && !calm.matches) { // saved right away; the row shows a check and slides off before the list redraws
+    persist(); queueSync();
+    btn.textContent = '✓ Paid'; btn.disabled = true; btn.classList.add('done');
+    const h = row.offsetHeight; row.style.overflow = 'hidden';
+    row.animate([{ height: h + 'px', opacity: 1 }, { height: h + 'px', opacity: 1, offset: .55 }, { height: h + 'px', opacity: 0, transform: 'translateX(40px)', offset: .8 }, { height: 0, minHeight: 0, paddingBlock: 0, marginBottom: '-8px', opacity: 0, transform: 'translateX(40px)' }], { duration: 850, easing: 'ease-out', fill: 'forwards' });
+    setTimeout(() => { if (row.isConnected) render(); }, 860);
+  } else commit();
   toast(`${b.name} paid. Next due ${fmtDate(b.next, { month: 'short', day: 'numeric' })}`, () => { Object.assign(b, prev, { updatedAt: Date.now() }); commit(); });
 }
 
@@ -1256,7 +1403,7 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
   if (act === 'save-actual') { e.stopPropagation(); saveActual(el.dataset.id, el.closest('.actual-box').querySelector('input')); return; }
-  if (act === 'paid') { e.stopPropagation(); markPaid(el.dataset.id); }
+  if (act === 'paid') { e.stopPropagation(); markPaid(el.dataset.id, el); }
   else if (act === 'edit-shift') openShift(el.dataset.id);
   else if (act === 'pay-confirm') openPay({ jobId: el.dataset.job, a: el.dataset.a, b: el.dataset.b, pay: el.dataset.pay });
   else if (act === 'pay-edit') openPay({ id: el.dataset.id });
@@ -1274,18 +1421,23 @@ document.addEventListener('click', e => {
   else if (act === 'add-bill') openBill(null);
   else if (act === 'quick') { const q = QUICK[+el.dataset.i]; openBill(null, { name: q[0], type: q[1], category: q[2], freq: q[3] }); }
   else if (act === 'filter') { billFilter = el.dataset.f; render(); }
-  else if (act === 'week') { const d = +el.dataset.d; viewWeek = d ? addDays(viewWeek, 7 * d) : weekOf(new Date()); render(); }
+  else if (act === 'week') { const d = +el.dataset.d; const was = viewWeek; viewWeek = d ? addDays(viewWeek, 7 * d) : weekOf(new Date()); render();
+    if (!calm.matches) document.querySelector('#tab-schedule .days').animate([{ opacity: 0, transform: `translateX(${viewWeek > was ? 40 : -40}px)` }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' }); }
   else if (act === 'fill') fillWeek();
   else if (act === 'copy-week') copyLastWeek();
   else if (act === 'goto-schedule') { viewWeek = weekOf(new Date()); go('schedule'); fillWeek(); }
   else if (act === 'tpl-add' && J()) { J().template.push({ day: 5, start: '09:00', end: '17:00' }); touchSettings(); render(); }
   else if (act === 'tpl-del' && J()) { J().template.splice(+el.dataset.i, 1); touchSettings(); render(); }
   else if (act === 'job-view') { S().activeJob = el.dataset.id; touchSettings(); render(); }
-  else if (act === 'job-edit') { go('settings'); setTimeout(() => { const f = $('setJob'); if (f) f.scrollIntoView({ block: 'center' }); }, 50); }
+  else if (act === 'job-edit') { openSecs.add('job'); go('settings'); setTimeout(() => { const f = $('setJob'); if (f) f.scrollIntoView({ block: 'center' }); }, 50); }
   else if (act === 'job-fill') { viewWeek = weekOf(new Date()); fillWeek(); }
-  else if (act === 'job-use') { S().activeJob = el.dataset.id; touchSettings(); render(); }
+  else if (act === 'job-open') { S().activeJob = el.dataset.id; touchSettings(); go('jobs'); }
+  else if (act === 'theme') setTheme(el.dataset.v);
+  else if (act === 'home-day') { viewWeek = weekOf(parse(el.dataset.date)); go('schedule'); }
+  else if (act === 'home-week') { viewWeek = weekOf(new Date()); go('schedule'); }
+  else if (act === 'job-use') { S().activeJob = el.dataset.id; openSecs.add('job'); touchSettings(); render(); }
   else if (act === 'job-add') {
-    const j = newJob(jobs().length ? 'Second job' : 'My job'); S().jobs.push(j); S().activeJob = j.id; touchSettings(); toast('Job added. Type its name, rate and usual week below.'); go('settings');
+    const j = newJob(jobs().length ? 'Second job' : 'My job'); S().jobs.push(j); S().activeJob = j.id; touchSettings(); toast('Job added. Type its name, rate and usual week below.'); openSecs.add('job'); go('settings');
     setTimeout(() => { const f = $('setJob'); if (f) { f.focus(); f.select(); f.scrollIntoView({ block: 'center' }); } }, 50);
   }
   else if (act === 'job-del' && J()) {
@@ -1313,7 +1465,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.qa) { e.preventDefault(); saveActual(e.target.dataset.qa, e.target); return; }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('li[data-act]')) { e.preventDefault(); e.target.click(); }
 });
-$('syncBtn').addEventListener('click', () => { if (sync.token) doSync(); else go('settings'); });
+$('syncBtn').addEventListener('click', () => { if (sync.token) doSync(); else { openSecs.add('sync'); go('settings'); } });
 
 // settings fields save on change without re-rendering mid-typing
 document.addEventListener('change', e => {
@@ -1363,6 +1515,7 @@ function syncStatusText() {
   return sync.last ? 'Last synced ' + new Date(sync.last).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Not synced yet';
 }
 function setSyncUI() {
+  $('syncBtn').classList.toggle('quiet', !demo && syncState !== 'err' && syncState !== 'busy'); // phones show just the dot when all is well
   const dot = $('syncDot'), txt = $('syncText');
   if (demo) { dot.className = 'dot busy'; txt.textContent = 'Demo mode'; return; }
   dot.className = 'dot' + (!sync.token ? '' : syncState === 'busy' ? ' busy' : syncState === 'err' ? ' err' : ' ok');
