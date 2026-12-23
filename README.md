@@ -21,8 +21,8 @@ Track your work shifts, your pay, and your bills and subscriptions, on your phon
 
 ### 3. Add your job
 
-1. Open the app and tap **Settings**.
-2. Tap **Add a job**. Type the workplace, hourly rate and hours per week.
+1. Open the app and tap **Add a job**.
+2. Type the workplace, hourly rate and hours per week.
 3. Under **Usual week**, set the days and start/end times you're normally scheduled.
 
 4. Under **Pay schedule**, pick how often you're paid (**every 2 weeks** by default). Enter the last day of a recent pay period and how many days later payday is. Both are on your pay stub.
@@ -38,8 +38,8 @@ Each shift has two parts:
 - **Schedule**: the start and end time you're scheduled for (for example 9:00 am – 5:00 pm).
 - **Actual time worked**: the real hours and minutes you worked that day (for example 7 h 45 m). You add it after the shift.
 
-1. Tap **Schedule**, then **Fill week** to add your usual week, or tap **+** next to a day to add one shift.
-2. After you work, type the total into the **Actual** box under that shift and press **Save**. The box shows up on today's shift and any earlier one that's missing its actual time, on both the Schedule and Jobs tabs. Or tap the shift and enter your **actual time**, either as decimal hours like your timecard (7.70) or as hours and minutes (7 h 42 m). Totals show both, for example 7h 42m (7.70). If it matched the schedule exactly, tap **Same as scheduled**.
+1. Tap **Schedule**, then **Fill usual week** to add your usual week, or tap **+** next to a day to add one shift.
+2. After you work, type the total into the **Actual** box under that shift and press **Save**. The box shows up on today's shift and any earlier one that's missing its actual time, on both the Schedule and Jobs tabs. Home also asks "How long did you work?" once a shift is over. Or tap the shift and enter your **actual time**, either as decimal hours like your timecard (7.70) or as hours and minutes (7 h 42 m). Totals show both, for example 7h 42m (7.70). If it matched the schedule exactly, tap **Same as scheduled**.
 - **Overnight shifts:** enter the times as they are, for example 10:00 PM to 6:30 AM. The shift stays on the day it starts and shows "(next day)". If a shift comes out longer than 16 hours, the app warns you to check AM and PM.
 - **Same as last week** (in the shift form) copies the times from the same day last week. **Copy last week** (on the Schedule tab) copies the whole week into empty days. If there's nothing to copy, it tells you.
 - The hourly rate comes from the job in Settings, so you don't enter it for each shift.
@@ -64,7 +64,7 @@ New job and don't know your payday yet? Leave it. The card shows what you've ear
 2. Tap a quick button (like **+ Netflix** or **+ Rent**), or **Add bill or subscription**.
 3. Enter the amount, how often it repeats and when it's next due.
 4. **Time to pay after the due date** is how long you have before it counts as overdue. Loans start with *until the next due date*, autopay with none, and everything else with 5 days. Change it to match the real terms, since some companies charge a late fee sooner.
-5. When you pay one, tap **Paid**. The due date moves to the next cycle.
+5. When you pay one, tap **Mark paid**. The due date moves to the next cycle.
 
 ### 6. Budget each paycheck
 
@@ -118,12 +118,12 @@ It's an estimate for a single filer using the standard deduction, based on your 
 
 | Screen | What you see |
 |---|---|
-| **Home** | This week's pay and hours, monthly pay, monthly bills, what's left over, your next shifts, bills due in the next 2 weeks |
+| **Home** | Your next paycheck, what's left to spend, this week's hours and pay, anything that needs you ("To do"), your next shifts and bills, and a usual month |
 | **Schedule** | One week at a time, with the hours and pay you logged each day |
 | **Jobs** | A tab for each job: its schedule, total time worked, pay earned and more |
 | **Bills** | All bills and subscriptions by due date, monthly and yearly totals, spending by category |
 | **Budget** | Each paycheck split into bills, saving and spending, and the rules that split it |
-| **Settings** | Jobs, taxes (take-home estimate), first day of the week, sync, demo mode, backup and restore |
+| **Settings** (sliders button, top right) | Jobs, taxes (take-home estimate), first day of the week, sync, demo mode, backup and restore |
 
 ---
 
@@ -164,8 +164,11 @@ See [SECURITY.md](SECURITY.md) for what to do if a token leaks.
 | File | What it is |
 |---|---|
 | `index.html`, `style.css`, `app.js` | The app |
-| `sw.js`, `manifest.webmanifest`, icons | Lets it install on your phone and work offline |
+| `icon.svg`, `cash.svg` | The logo, and the cash picture on Home |
+| `sw.js`, `manifest.webmanifest`, `icon-*.png`, `apple-touch-icon.png` | Lets it install on your phone and work offline |
 | `start-local.cmd` | Runs it on your computer safely |
 | `.githooks/`, `.github/`, `.gitignore`, `.private-words.example` | Privacy safeguards |
 
+> **Changing the logo:** replace `icon.svg` (square), then export it as `icon-192.png` (192 px), `icon-512.png` (512 px), `icon-maskable.png` (512 px, no rounded corners, logo in the middle 80%) and `apple-touch-icon.png` (180 px, no rounded corners).
+>
 > When you change `app.js` or `style.css`, bump the `?v=` number in `index.html` and the `CACHE` name in `sw.js`, so phones load the new version right away.
