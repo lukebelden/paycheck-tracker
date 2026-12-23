@@ -18,13 +18,15 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20">
+<link rel="stylesheet" href="style.css?v=21">
 </head>
 <body>
 <header class="top">
   <h1><img src="icon.svg" alt="" width="34" height="34"><b>Paycheck<span> Tracker</span></b></h1>
+  <button type="button" class="btn wideonly topadd" data-act="add-shift">+ Add shift</button>
   <button id="syncBtn" class="sync" type="button" aria-label="Sync now"><span id="syncDot" class="dot"></span><span id="syncText">On this device</span></button>
-  <button type="button" class="gear" data-tab="settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+  <button type="button" class="gear jobsbtn" data-tab="jobs"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg>Jobs</button>
+  <button type="button" class="gear" data-tab="settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span class="wideonly">Settings</span></button>
 </header>
 <div id="demoBar" class="demobar" hidden><span>Demo mode: made-up data, not synced</span><button type="button" data-act="demo-off">Exit demo</button></div>
 
@@ -40,10 +42,23 @@
 <nav class="tabs" aria-label="Sections">
   <button type="button" data-tab="home"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</button>
   <button type="button" data-tab="schedule"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Schedule</button>
+  <button type="button" class="plus" data-act="add-menu" aria-label="Add something"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></i></button>
   <button type="button" data-tab="bills"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>Bills</button>
   <button type="button" data-tab="budget"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M16 3.5A9 9 0 0 1 20.5 8H16z"/></svg>Budget</button>
-  <button type="button" data-tab="jobs"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg>Jobs</button>
+  <button class="wideonly" type="button" data-tab="jobs"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg>Jobs</button>
 </nav>
+
+<dialog id="addDlg" aria-labelledby="addTitle">
+  <form method="dialog">
+    <h2 id="addTitle">What do you want to add?</h2>
+    <button type="button" class="opt" id="addJob" data-act="job-add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v13H3zM9 7V4h6v3M3 13h18"/></svg><span><b>Job</b><small>Where you work and what it pays</small></span></button>
+    <button type="button" class="opt" id="addShift" data-act="add-shift"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v16H3zM3 10h18M8 3v4M16 3v4"/></svg><span><b>Shift</b><small>A day you worked or will work</small></span></button>
+    <button type="button" class="opt" id="addBill" data-act="add-bill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg><span><b>Bill or subscription</b><small>Something you pay for</small></span></button>
+    <button type="button" class="opt" id="addPaid" data-act="pay-confirm"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg><span><b>I got paid</b><small>Save a paycheck you received</small></span></button>
+    <button type="button" class="opt" id="addGoal" data-act="goal-add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg><span><b>Savings goal</b><small>Something to save up for</small></span></button>
+    <button value="cancel" class="btn ghost wide" style="margin:14px 0 20px">Cancel</button>
+  </form>
+</dialog>
 
 <dialog id="shiftDlg">
   <form method="dialog" id="shiftForm">
@@ -184,16 +199,18 @@
 
 <div id="lockScreen" class="lock" hidden>
   <form id="lockForm" class="lock-card">
-    <img src="icon-192.png" alt="" width="64" height="64">
+    <p class="lock-brand"><img src="icon.svg" alt="" width="52" height="52"><b>Paycheck Tracker</b></p>
     <h2>Paycheck Tracker is locked</h2>
-    <label>Passcode <input type="password" id="lockIn" autocomplete="current-password"></label>
+    <label for="lockIn">Enter your passcode</label>
+    <input type="password" id="lockIn" autocomplete="current-password">
     <button class="btn" type="submit">Unlock</button>
     <p id="lockMsg" class="status" role="alert"></p>
-    <button type="button" id="lockForgot" class="btn danger">Forgot passcode?</button>
+    <button type="button" class="btn ghost" data-act="demo-on">Try the demo</button>
+    <button type="button" id="lockForgot" class="forgot">Forgot passcode?</button>
   </form>
 </div>
 <div id="toast" role="status" hidden><span id="toastMsg"></span><button type="button" id="toastUndo">Undo</button></div>
 
-<script src="app.js?v=20"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>
