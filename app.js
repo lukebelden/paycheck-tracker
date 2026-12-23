@@ -48,12 +48,15 @@ const QUICK = [
 /* ---------- data ---------- */
 function defaults() {
   return {
-    settings: { taxMode: 'none', taxPct: 0, weekStart: 1, jobs: [], activeJob: null, updatedAt: 0 },
+    settings: { taxMode: 'none', taxPct: 0, weekStart: 1, jobs: [], activeJob: null, budget: newBudget(), updatedAt: 0 },
     shifts: [],
     bills: [],
     paychecks: [] // paychecks you confirmed: {id, jobId, a, b (pay period), date (day paid), amount}
   };
 }
+// Budget rules split what's left of a paycheck after bills. Whatever no rule takes is free to spend.
+// kind: save | spend; how: pct (of what's left after bills and fixed amounts) | fixed (dollars per paycheck)
+function newBudget() { return { jobId: null, rules: [{ id: 'rule-savings', name: 'Savings', kind: 'save', how: 'pct', value: 20 }] }; }
 // A job template: pay rate, usual hours per week, and the usual week of scheduled shifts.
 // The default week is 4 days x 9:00-5:00 = 32 hours.
 function newJob(name) {
@@ -77,6 +80,7 @@ function cleanTemplateRow(r) {
 function normalize(d) {
   const base = defaults(), st = { ...base.settings, ...(d && d.settings) };
   if (!Array.isArray(st.jobs)) st.jobs = [];
+  if (!st.budget || !Array.isArray(st.budget.rules)) st.budget = newBudget();
   if (st.job !== undefined && !st.jobs.length) { // data saved before multiple jobs existed
     st.jobs.push({ ...newJob(st.job), id: 'job-1', rate: +st.rate || 0, weeklyHours: +st.weeklyHours || 0, breakMin: +st.breakMin || 0, template: st.template || [] });
     st.activeJob = 'job-1';
@@ -105,7 +109,8 @@ function demoData() {
     template: [1, 3, 5].map(day => ({ day, start: '10:00', end: '20:00' })) };
   const b = { id: 'demo-b', name: 'Weekend Delivery', rate: 15, weeklyHours: 8, payFreq: 'weekly', periodEnd: ymd(addDays(mon, -1)), payLag: 3,
     template: [6, 0].map(day => ({ day, start: '12:00', end: '16:00' })) };
-  const settings = { taxMode: 'or', taxPct: 0, weekStart: 1, jobs: [a, b], activeJob: a.id, updatedAt: now };
+  const settings = { taxMode: 'or', taxPct: 0, weekStart: 1, jobs: [a, b], activeJob: a.id, updatedAt: now,
+    budget: { jobId: a.id, rules: [...newBudget().rules, { id: 'demo-rule-food', name: 'Groceries', kind: 'spend', how: 'fixed', value: 80 }] } };
   const shifts = [];
   const ws = (() => { const x = new Date(t.getFullYear(), t.getMonth(), t.getDate()); return addDays(x, -((x.getDay() + 6) % 7)); })();
   for (let w = -4; w <= 1; w++) for (const job of [a, b]) for (const r of job.template) {
@@ -399,8 +404,89 @@ function billRow(b, withPaid) {
   </li>`;
 }
 
+/* ---------- budget: each paycheck pays the bills due before the next one, then your rules split the rest ---------- */
+const BUD = () => S().budget;
+const budJob = () => jobs().find(j => j.id === BUD().jobId) || jobs()[0] || null; // the job whose paydays the budget follows
+const cents = n => Math.round(n * 100) / 100;
+const lateDay = (j, c) => payRange(j, c.pay)[1]; // the last day a check could land: the safe one to plan bills around
+const nextPeriod = (j, p) => periodFor(j, ymd(addDays(parse(p[1]), 1)));
+// Estimated check. Days to come in weeks with nothing on the schedule count as your usual hours.
+function estCheck(j, p) {
+  const c = paycheck(j, p), ss = jobShifts(j); let extra = 0;
+  for (let a = p[0]; a <= p[1]; a = ymd(addDays(parse(a), 7))) {
+    const end = ymd(addDays(parse(a), 6)), b = end < p[1] ? end : p[1];
+    const from = a > today() ? a : today(); // a week already under way: only the days still to come
+    if (from <= b && !ss.some(s => s.date >= a && s.date <= b)) extra += (+j.weeklyHours || 0) * (+j.rate || 0) * (daysUntil(b) - daysUntil(from) + 1) / 7;
+  }
+  return { ...c, amount: cents(checkNet(c.gross + extra, j)), usual: extra > 0 };
+}
+// The check you're living on now (null before the first one), and the next one to come.
+function budgetChecks(j) {
+  const last = jobChecks(j).slice(-1)[0];
+  let cur = null, p;
+  if (last) {
+    cur = { paid: last, start: last.date, amount: +last.amount || 0 };
+    p = periodFor(j, ymd(addDays(parse(last.b || ymd(addDays(parse(last.date), -(+j.payLag || 0)))), 1)));
+  } else {
+    const up = upcomingChecks(j)[0]; p = prevPeriod(j, [up.a, up.b]);
+  }
+  for (let i = 0; i < 400; i++, p = nextPeriod(j, p)) { // skip checks already paid, and past ones you haven't confirmed
+    const c = estCheck(j, p), pd = paidFor(j, c);
+    if (last && pd && pd.id === last.id) continue;
+    if (lateDay(j, c) >= today()) break;
+    if (c.count) cur = { ...c, start: payRange(j, c.pay)[0] };
+  }
+  const next = estCheck(j, p);
+  return { cur, next: { ...next, start: lateDay(j, next) }, end: lateDay(j, next), end2: lateDay(j, paycheck(j, nextPeriod(j, p))) };
+}
+function otherIncome(main, from, to) { // checks from your other jobs landing from one main payday up to the next
+  const out = [];
+  for (const j of jobs()) {
+    if (j.id === main.id) continue;
+    for (const pd of jobChecks(j)) if (pd.date >= from && pd.date < to) out.push({ name: j.name, amount: +pd.amount || 0, date: pd.date, paid: true });
+    if (!schedKnown(j)) continue;
+    let p = periodFor(j, to);
+    for (let i = 0; i < 60; i++, p = prevPeriod(j, p)) {
+      const c = estCheck(j, p), d = lateDay(j, c);
+      if (d < from) break;
+      if (d < to && c.amount > 0 && !paidFor(j, c)) out.push({ name: j.name, amount: c.amount, date: d, paid: false });
+    }
+  }
+  return out.sort((x, y) => x.date.localeCompare(y.date));
+}
+function billsDue(after, to, paidSince) { // unpaid bills due after one day up to another, plus those already paid since payday
+  const out = [];
+  for (const b of live(data.bills)) {
+    if (paidSince) for (const h of b.history || []) if (h.date >= paidSince) out.push({ name: b.name, due: h.due, amount: +h.amount || 0, paid: true });
+    for (let d = b.next, i = 0; d && d <= to && i < 60; d = advance(b, d), i++) if (d > after) out.push({ name: b.name, due: d, amount: +b.amount || 0 });
+  }
+  return out.sort((x, y) => x.due.localeCompare(y.due));
+}
+function splitRules(left) { // fixed amounts first, in order, then percentages of what remains
+  const rules = BUD().rules, got = {}; let rest = Math.max(0, left);
+  for (const r of rules) if (r.how === 'fixed') { got[r.id] = Math.min(rest, cents(+r.value || 0)); rest = cents(rest - got[r.id]); }
+  const base = rest;
+  for (const r of rules) if (r.how !== 'fixed') { got[r.id] = Math.min(rest, cents(base * (+r.value || 0) / 100)); rest = cents(rest - got[r.id]); }
+  return { rows: rules.map(r => ({ ...r, amount: got[r.id], short: r.how === 'fixed' && got[r.id] < cents(+r.value || 0) })), free: rest };
+}
+function budgetPlan(j, which) {
+  const { cur, next, end, end2 } = budgetChecks(j);
+  const build = (c, to, bills) => {
+    const others = otherIncome(j, c.start, to), income = cents(c.amount + sum(others, o => o.amount)), due = cents(sum(bills, b => b.amount));
+    return { c, to, others, bills, income, due, left: cents(income - due), hold: 0 };
+  };
+  const n = build(next, end2, billsDue(cur ? end : '', end2, null));
+  let p = n;
+  if (which === 'cur' && cur) {
+    p = build(cur, end, billsDue('', end, cur.start));
+    p.hold = Math.min(Math.max(0, p.left), Math.max(0, -n.left)); // the next check can't cover its own bills: keep some of this one
+  }
+  const { rows, free } = splitRules(p.left - p.hold);
+  return { ...p, hasCur: !!cur, rows, free, save: cents(sum(rows.filter(r => r.kind === 'save'), r => r.amount)), days: Math.max(1, daysUntil(p.to) - daysUntil(p.c.start)) };
+}
+
 /* ---------- views ---------- */
-const TABS = ['home', 'schedule', 'jobs', 'bills', 'settings'];
+const TABS = ['home', 'schedule', 'jobs', 'bills', 'budget', 'settings'];
 let tab = 'home', viewWeek = weekOf(new Date()), billFilter = 'all';
 
 function render() {
@@ -410,6 +496,7 @@ function render() {
   else if (tab === 'schedule') renderSchedule();
   else if (tab === 'jobs') renderJobs();
   else if (tab === 'bills') renderBills();
+  else if (tab === 'budget') renderBudget();
   else renderSettings();
 }
 
@@ -440,6 +527,7 @@ function renderHome() {
     <div class="stat"><span>Monthly bills</span><b class="out">${money(billsMo)}</b><small>${bills.length} recurring</small></div>
     <div class="stat"><span>Left over</span><b class="${left < 0 ? 'out' : ''}">${money(left)}</b><small>per month</small></div>
   </div>
+  ${budgetCard()}
   ${jobs().map(payCards).join('')}
   <div class="split"><div class="bar"><span style="width:${pct}%"></span></div>
     <p>${bills.length ? `${pct.toFixed(0)}% of your monthly pay goes to bills and subscriptions.` : 'Add your bills and subscriptions to see how much of your pay they take.'}
@@ -512,6 +600,96 @@ function renderBills() {
   ${shown.length ? `<ul class="list">${shown.map(b => billRow(b, true)).join('')}</ul>` : '<p class="empty">Nothing here yet. Use the buttons above to add one.</p>'}
   ${catList.length ? `<h2>Where it goes each month</h2><div class="cats">${catList.map(([c, v]) => `<div class="cat"><span>${esc(c)}</span><div class="track"><span style="width:${v / top * 100}%"></span></div><b>${money(v)}</b></div>`).join('')}</div>` : ''}`;
 }
+
+let budView = 'cur';
+const ruleText = r => r.how === 'fixed' ? `${money(+r.value || 0)} from each paycheck` : `${+r.value || 0}% of what's left after bills`;
+function budgetCard() { // short version for Home
+  const j = budJob(); if (!j || !schedKnown(j)) return '';
+  const p = budgetPlan(j, 'cur'); if (!p.hasCur) return '';
+  return `<button type="button" class="budcard" data-act="bud-open"><span>${p.left < 0 ? 'Short for bills' : 'Free to spend'} until ${fmtDate(p.to)}</span>
+    <b class="${p.left < 0 ? 'out' : ''}">${p.c.paid && p.others.every(o => o.paid) ? '' : '≈ '}${money(p.left < 0 ? -p.left : p.free)}</b>
+    <small>${money(p.due)} for bills${p.hold ? ` · ${money(p.hold)} held for the next ones` : ''} · ${money(p.save)} to save</small></button>`;
+}
+function renderBudget() {
+  const j = budJob(), rules = BUD().rules;
+  const pct = sum(rules.filter(r => r.how !== 'fixed'), r => +r.value || 0);
+  const rulesHtml = `<h2>Your rules</h2>
+  <p class="note">Bills are covered first. Then fixed amounts come out, then percentages split what remains. Anything no rule takes is free to spend.</p>
+  <ul class="list">${rules.map(r => `<li class="item" data-act="rule-edit" data-id="${esc(r.id)}" role="button" tabindex="0">
+      <div class="grow"><b>${esc(r.name)}<span class="badge${r.kind === 'save' ? ' save' : ''}">${r.kind === 'save' ? 'Saving' : 'Spending'}</span></b><small>${ruleText(r)}</small></div>
+      <span class="amt">${r.how === 'fixed' ? money(+r.value || 0) : (+r.value || 0) + '%'}</span></li>`).join('')}
+    <li class="item plain"><div class="grow"><b>Free to spend</b><small>Whatever is left</small></div><span class="amt">${pct < 100 ? cents(100 - pct) + '%' : '0%'}</span></li></ul>
+  <div class="row-btns"><button type="button" class="btn" data-act="rule-add">Add a rule</button></div>`;
+  if (!j || !schedKnown(j)) {
+    $('tab-budget').innerHTML = `<h2>Budget</h2><p class="empty">${j ? `The budget needs to know when ${esc(j.name)} pays you. Confirm your first paycheck and it fills in.` : 'Add your job first, so the budget knows your paychecks.'}
+      <button type="button" class="btn small" ${j ? `data-act="pay-confirm" data-job="${esc(j.id)}">I got paid` : 'data-act="job-add">Add a job'}</button></p>${rulesHtml}`;
+    return;
+  }
+  const p = budgetPlan(j, budView);
+  const isCur = p.hasCur && budView === 'cur', est = !p.c.paid || p.others.some(o => !o.paid), ap = est ? '≈ ' : '', short = p.left < 0;
+  const unknown = jobs().filter(x => x.id !== j.id && !schedKnown(x) && +x.rate);
+  const parts = [['bills', Math.min(p.due, p.income)], ['hold', p.hold], ['save', p.save], ['spend', cents(sum(p.rows.filter(r => r.kind !== 'save'), r => r.amount) + p.free)]];
+  const line = (cls, name, sub, amt) => `<li class="bline"><i class="sw ${cls}"></i><div><b>${name}</b><small>${sub}</small></div><span class="amt">${amt}</span></li>`;
+  $('tab-budget').innerHTML = `
+  <div class="hero">
+    <p class="lbl">${short ? 'Short for bills' : 'Free to spend'} until ${fmtDate(p.to)}</p>
+    <p class="big">${ap}${money(short ? -p.left : p.free)}</p>
+    <p>${short ? `Bills come to ${money(p.due)}, more than the ${money(p.income)} coming in.` : `About ${money(p.free / p.days * 7)} a week · ${money(p.save)} to save`}</p>
+  </div>
+  ${p.hasCur ? `<div class="seg">${[['cur', 'This paycheck'], ['next', 'Next paycheck']].map(([k, l]) => `<button type="button" class="${budView === k ? 'on' : ''}" aria-pressed="${budView === k}" data-act="bud-view" data-v="${k}">${l}</button>`).join('')}</div>` : ''}
+  ${jobs().length > 1 ? `<label>Plan around paydays from <select id="budJob">${jobs().map(x => `<option value="${esc(x.id)}"${x.id === j.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
+  ${short && isCur ? '<p class="empty need-box">If you held money back from your last paycheck, this is what it was for. Your rules start again once bills are covered.</p>' : ''}
+  <h2>Where it goes</h2>
+  <div class="budbar" aria-hidden="true">${parts.filter(x => x[1] > 0).map(([k, v]) => `<span class="${k}" style="flex:${v}"></span>`).join('')}</div>
+  <ul class="blines">
+    ${line('none', `${esc(j.name)} paycheck`, p.c.paid ? `Paid ${fmtDate(p.c.paid.date)}, your real take-home` : `Estimate${isCur ? ', not confirmed yet' : `, expected ${payRange(j, p.c.pay).filter((d, i, a) => a.indexOf(d) === i).map(d => fmtDate(d)).join(' – ')}`}${taxOn() ? '' : ', before tax'}${p.c.usual ? '. Uses your usual hours for weeks not on your schedule' : ''}`, `${p.c.paid ? '' : '≈ '}${money(p.c.amount)}`)}
+    ${p.others.map(o => line('none', `${esc(o.name)} paycheck`, o.paid ? `Paid ${fmtDate(o.date)}` : `Estimate, by ${fmtDate(o.date)}`, `${o.paid ? '' : '≈ '}${money(o.amount)}`)).join('')}
+    ${line('bills', 'Bills', `${p.bills.length} due by ${fmtDate(p.to)}`, money(-p.due))}
+    ${p.hold ? line('hold', 'Hold for the next bills', "Your next paycheck looks too small for the bills it has to cover", money(-p.hold)) : ''}
+    ${p.rows.map(r => line(r.kind === 'save' ? 'save' : 'spend', esc(r.name), ruleText(r) + (r.short ? '. Not enough left for all of it' : ''), money(-r.amount))).join('')}
+    ${line('spend', 'Free to spend', 'Whatever is left', money(p.free))}
+  </ul>
+  ${isCur && !p.c.paid ? `<div class="row-btns"><button type="button" class="btn small" data-act="pay-confirm" data-job="${esc(j.id)}" data-a="${p.c.a}" data-b="${p.c.b}" data-pay="${p.c.pay}">I got paid</button></div>` : ''}
+  ${!taxOn() && !p.c.paid ? '<p class="note">Estimates are before tax, so the real amount will be lower. Turn on a tax estimate in Settings.</p>' : ''}
+  ${unknown.length ? `<p class="note">Not counted yet: ${unknown.map(x => esc(x.name)).join(', ')}. Its payday isn't known.</p>` : ''}
+  ${rulesHtml}
+  <h2>Bills this paycheck covers</h2>
+  ${p.bills.length ? `<ul class="blines">${p.bills.map(b => `<li class="bline"><div><b>${esc(b.name)}</b><small>${b.paid ? '✓ Paid' : (b.due < today() ? 'Overdue, was due ' : 'Due ') + fmtDate(b.due)}</small></div><span class="amt">${money(b.amount)}</span></li>`).join('')}</ul>`
+    : `<p class="empty">No bills due by ${fmtDate(p.to)}. <button type="button" class="btn small" data-act="add-bill">Add a bill</button></p>`}`;
+}
+/* budget rule dialog */
+let editRuleId = null;
+function openRule(id) {
+  const r = BUD().rules.find(x => x.id === id); editRuleId = r ? r.id : null;
+  $('ruleTitle').textContent = r ? 'Edit rule' : 'Add a rule';
+  $('rName').value = r ? r.name : ''; $('rKind').value = r ? r.kind : 'save'; $('rHow').value = r ? r.how : 'pct'; $('rValue').value = r ? r.value : '';
+  $('rDelete').hidden = !r; $('rMsg').textContent = '';
+  $('ruleDlg').showModal();
+  setTimeout(() => $(r ? 'rValue' : 'rName').focus(), 50);
+}
+$('ruleForm').addEventListener('submit', e => {
+  if (!e.submitter || e.submitter.value !== 'save') return;
+  let msg = ''; const v = +$('rValue').value || 0;
+  if (!$('rName').value.trim()) msg = 'Give the rule a name.';
+  else if (v <= 0) msg = 'Enter an amount above 0.';
+  else if ($('rHow').value === 'pct') {
+    const room = cents(100 - sum(BUD().rules.filter(r => r.how !== 'fixed' && r.id !== editRuleId), r => +r.value || 0));
+    if (v > room) msg = `Percentages can't add up to more than 100%. You have ${room}% left to give.`;
+  }
+  if (msg) { e.preventDefault(); $('rMsg').textContent = msg; }
+});
+$('ruleDlg').addEventListener('close', () => {
+  const v = $('ruleDlg').returnValue; $('ruleDlg').returnValue = '';
+  const rules = BUD().rules, i = rules.findIndex(r => r.id === editRuleId);
+  if (v === 'save') {
+    const rec = { id: editRuleId || uid(), name: $('rName').value.trim(), kind: $('rKind').value, how: $('rHow').value, value: cents(+$('rValue').value || 0) };
+    if (i >= 0) rules[i] = rec; else rules.push(rec);
+    touchSettings(); render();
+  } else if (v === 'delete' && i >= 0) {
+    const [old] = rules.splice(i, 1); touchSettings(); render();
+    toast(`${old.name} deleted`, () => { BUD().rules.splice(i, 0, old); touchSettings(); render(); });
+  }
+});
 
 function taxTable() {
   const G = annualGross();
@@ -919,6 +1097,10 @@ document.addEventListener('click', e => {
   else if (act === 'pay-confirm') openPay({ jobId: el.dataset.job, a: el.dataset.a, b: el.dataset.b, pay: el.dataset.pay });
   else if (act === 'pay-edit') openPay({ id: el.dataset.id });
   else if (act === 'add-shift') openShift(null, el.dataset.date);
+  else if (act === 'bud-open') { budView = 'cur'; go('budget'); }
+  else if (act === 'bud-view') { budView = el.dataset.v; render(); }
+  else if (act === 'rule-add') openRule(null);
+  else if (act === 'rule-edit') openRule(el.dataset.id);
   else if (act === 'edit-bill') openBill(el.dataset.id);
   else if (act === 'add-bill') openBill(null);
   else if (act === 'quick') { const q = QUICK[+el.dataset.i]; openBill(null, { name: q[0], type: q[1], category: q[2], freq: q[3] }); }
@@ -970,7 +1152,8 @@ document.addEventListener('change', e => {
   const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0], setPayFreq: ['payFreq', v => v], setPeriodEnd: ['periodEnd', v => v], setPayLag: ['payLag', v => Math.max(0, Math.min(31, Math.round(+v || 0)))], setPayEarly: ['payEarly', v => Math.max(0, Math.min(6, Math.round(+v || 0)))], setPayLate: ['payLate', v => Math.max(0, Math.min(6, Math.round(+v || 0)))] };
   if (t.id === 'setTaxMode') { s.taxMode = t.value; touchSettings(); render(); return; }
   const map = { setTax: ['taxPct', v => Math.min(60, Math.max(0, +v || 0))], setWeek: ['weekStart', v => +v] };
-  if (t.id === 'jobPick') { s.activeJob = t.value; touchSettings(); render(); }
+  if (t.id === 'budJob') { BUD().jobId = t.value; touchSettings(); render(); }
+  else if (t.id === 'jobPick') { s.activeJob = t.value; touchSettings(); render(); }
   else if (jobMap[t.id] && J()) { const [k, f] = jobMap[t.id]; J()[k] = f(t.value); touchSettings(); render(); }
   else if (map[t.id]) {
     const [k, f] = map[t.id]; s[k] = f(t.value);
