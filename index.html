@@ -106,14 +106,12 @@
     <h2 id="ruleTitle">Add a rule</h2>
     <label>Name <input type="text" id="rName" placeholder="e.g. Emergency fund"></label>
     <label>This money is for
-      <select id="rKind"><option value="save">Saving</option><option value="spend">Spending</option></select>
+      <select id="rKind"><option value="save">Saving or paying off debt</option><option value="spend">Spending</option></select>
     </label>
-    <div class="two">
-      <label>How it works
-        <select id="rHow"><option value="pct">Percent (%)</option><option value="fixed">Dollars ($)</option></select>
-      </label>
-      <label>Amount <input type="number" id="rValue" min="0" step="0.01" inputmode="decimal"></label>
-    </div>
+    <label>How it works
+      <select id="rHow"><option value="pay">Percent of the paycheck</option><option value="pct">Percent of what's left after bills</option><option value="fixed">Dollars from each paycheck</option></select>
+    </label>
+    <label>Percent or dollars <input type="number" id="rValue" min="0" step="0.01" inputmode="decimal"></label>
     <p class="calc warn" id="rMsg" role="alert"></p>
     <div class="actions">
       <button value="delete" id="rDelete" class="btn danger" formnovalidate>Delete</button>

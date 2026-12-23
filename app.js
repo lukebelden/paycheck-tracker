@@ -54,9 +54,23 @@ function defaults() {
     paychecks: [] // paychecks you confirmed: {id, jobId, a, b (pay period), date (day paid), amount}
   };
 }
-// Budget rules split what's left of a paycheck after bills. Whatever no rule takes is free to spend.
-// kind: save | spend; how: pct (of what's left after bills and fixed amounts) | fixed (dollars per paycheck)
-function newBudget() { return { jobId: null, rules: [{ id: 'rule-savings', name: 'Savings', kind: 'save', how: 'pct', value: 20 }] }; }
+// Budget rules. kind: save (set aside) | spend; how: pay (% of the paycheck) | pct (% of what's left after bills) | fixed ($ per paycheck).
+// covers: 'bill' or 'subscription' means those come out of this rule's share. Whatever no rule takes is also yours to spend.
+// The presets are the commonly recommended splits of take-home pay:
+//   50/30/20 https://www.chase.com/personal/banking/education/budgeting-saving/50-20-30-budget-rule
+//   70/20/10 https://www.nerdwallet.com/finance/learn/70-20-10-budget
+//   80/20    https://www.supermoney.com/80-20-budget-rule
+const SAVE20 = { id: 'rule-savings', name: 'Savings', kind: 'save', how: 'pay', value: 20 };
+const PRESETS = {
+  '50/30/20': { note: 'Half your pay for needs (bills, groceries, gas), 30% for wants (subscriptions, eating out, fun), 20% for savings and paying off debt.', rules: [
+    { id: 'rule-needs', name: 'Needs', kind: 'spend', how: 'pay', value: 50, covers: 'bill' },
+    { id: 'rule-wants', name: 'Wants', kind: 'spend', how: 'pay', value: 30, covers: 'subscription' }, SAVE20] },
+  '80/20': { note: 'Save 20% first. The other 80% covers everything, bills included.', rules: [SAVE20] },
+  '70/20/10': { note: '70% for all living costs, 20% for savings, 10% for paying off debt or giving.', rules: [SAVE20,
+    { id: 'rule-debt', name: 'Debt payoff or giving', kind: 'save', how: 'pay', value: 10 }] }
+};
+const presetRules = k => PRESETS[k].rules.map(r => ({ ...r }));
+function newBudget() { return { jobId: null, rules: presetRules('50/30/20') }; }
 // A job template: pay rate, usual hours per week, and the usual week of scheduled shifts.
 // The default week is 4 days x 9:00-5:00 = 32 hours.
 function newJob(name) {
@@ -110,7 +124,7 @@ function demoData() {
   const b = { id: 'demo-b', name: 'Weekend Delivery', rate: 15, weeklyHours: 8, payFreq: 'weekly', periodEnd: ymd(addDays(mon, -1)), payLag: 3,
     template: [6, 0].map(day => ({ day, start: '12:00', end: '16:00' })) };
   const settings = { taxMode: 'or', taxPct: 0, weekStart: 1, jobs: [a, b], activeJob: a.id, updatedAt: now,
-    budget: { jobId: a.id, rules: [...newBudget().rules, { id: 'demo-rule-food', name: 'Groceries', kind: 'spend', how: 'fixed', value: 80 }] } };
+    budget: { jobId: a.id, rules: newBudget().rules } };
   const shifts = [];
   const ws = (() => { const x = new Date(t.getFullYear(), t.getMonth(), t.getDate()); return addDays(x, -((x.getDay() + 6) % 7)); })();
   for (let w = -4; w <= 1; w++) for (const job of [a, b]) for (const r of job.template) {
@@ -404,7 +418,7 @@ function billRow(b, withPaid) {
   </li>`;
 }
 
-/* ---------- budget: each paycheck pays the bills due before the next one, then your rules split the rest ---------- */
+/* ---------- budget: each paycheck pays the bills due before the next one, then your rules share out the rest ---------- */
 const BUD = () => S().budget;
 const budJob = () => jobs().find(j => j.id === BUD().jobId) || jobs()[0] || null; // the job whose paydays the budget follows
 const cents = n => Math.round(n * 100) / 100;
@@ -457,17 +471,24 @@ function otherIncome(main, from, to) { // checks from your other jobs landing fr
 function billsDue(after, to, paidSince) { // unpaid bills due after one day up to another, plus those already paid since payday
   const out = [];
   for (const b of live(data.bills)) {
-    if (paidSince) for (const h of b.history || []) if (h.date >= paidSince) out.push({ name: b.name, due: h.due, amount: +h.amount || 0, paid: true });
-    for (let d = b.next, i = 0; d && d <= to && i < 60; d = advance(b, d), i++) if (d > after) out.push({ name: b.name, due: d, amount: +b.amount || 0 });
+    if (paidSince) for (const h of b.history || []) if (h.date >= paidSince) out.push({ name: b.name, due: h.due, amount: +h.amount || 0, type: b.type, paid: true });
+    for (let d = b.next, i = 0; d && d <= to && i < 60; d = advance(b, d), i++) if (d > after) out.push({ name: b.name, due: d, amount: +b.amount || 0, type: b.type });
   }
   return out.sort((x, y) => x.due.localeCompare(y.due));
 }
-function splitRules(left) { // fixed amounts first, in order, then percentages of what remains
+// Shares out what's left after bills: fixed amounts, then set-aside shares of the paycheck, then spending shares
+// (minus the bills they cover), then percentages of whatever remains. Nothing can take more than is there.
+function splitRules(left, income, bills) {
   const rules = BUD().rules, got = {}; let rest = Math.max(0, left);
-  for (const r of rules) if (r.how === 'fixed') { got[r.id] = Math.min(rest, cents(+r.value || 0)); rest = cents(rest - got[r.id]); }
+  const covered = r => r.covers ? cents(sum(bills.filter(b => b.type === r.covers), b => b.amount)) : 0;
+  const share = r => r.how === 'fixed' ? cents(+r.value || 0) : cents(income * (+r.value || 0) / 100);
+  const want = r => cents(Math.max(0, share(r) - covered(r)));
+  const take = (r, n) => { got[r.id] = Math.min(rest, n); rest = cents(rest - got[r.id]); };
+  for (const r of rules) if (r.how === 'fixed') take(r, want(r));
+  for (const kind of ['save', 'spend']) for (const r of rules) if (r.how === 'pay' && r.kind === kind) take(r, want(r));
   const base = rest;
-  for (const r of rules) if (r.how !== 'fixed') { got[r.id] = Math.min(rest, cents(base * (+r.value || 0) / 100)); rest = cents(rest - got[r.id]); }
-  return { rows: rules.map(r => ({ ...r, amount: got[r.id], short: r.how === 'fixed' && got[r.id] < cents(+r.value || 0) })), free: rest };
+  for (const r of rules) if (r.how === 'pct') take(r, cents(base * (+r.value || 0) / 100));
+  return { rows: rules.map(r => ({ ...r, amount: got[r.id], share: share(r), covered: covered(r), short: r.how !== 'pct' && got[r.id] < want(r) })), free: rest };
 }
 function budgetPlan(j, which) {
   const { cur, next, end, end2 } = budgetChecks(j);
@@ -481,8 +502,8 @@ function budgetPlan(j, which) {
     p = build(cur, end, billsDue('', end, cur.start));
     p.hold = Math.min(Math.max(0, p.left), Math.max(0, -n.left)); // the next check can't cover its own bills: keep some of this one
   }
-  const { rows, free } = splitRules(p.left - p.hold);
-  return { ...p, hasCur: !!cur, rows, free, save: cents(sum(rows.filter(r => r.kind === 'save'), r => r.amount)), days: Math.max(1, daysUntil(p.to) - daysUntil(p.c.start)) };
+  const { rows, free } = splitRules(p.left - p.hold, p.income, p.bills);
+  return { ...p, hasCur: !!cur, rows, free, spend: cents(sum(rows.filter(r => r.kind !== 'save'), r => r.amount) + free), save: cents(sum(rows.filter(r => r.kind === 'save'), r => r.amount)), days: Math.max(1, daysUntil(p.to) - daysUntil(p.c.start)) };
 }
 
 /* ---------- views ---------- */
@@ -602,23 +623,38 @@ function renderBills() {
 }
 
 let budView = 'cur';
-const ruleText = r => r.how === 'fixed' ? `${money(+r.value || 0)} from each paycheck` : `${+r.value || 0}% of what's left after bills`;
+const COVERS = { bill: 'bills', subscription: 'subscriptions' };
+const ruleText = r => (r.how === 'fixed' ? `${money(+r.value || 0)} from each paycheck` : `${+r.value || 0}% of ${r.how === 'pay' ? 'your paycheck' : "what's left after bills"}`) + (r.covers ? `, ${COVERS[r.covers]} included` : '');
+function ruleLine(r) { // how this paycheck's amount came about
+  const over = cents(r.covered - r.share);
+  if (over > 0) return `Your ${COVERS[r.covers]} are ${money(over)} over this ${money(r.share)} share`;
+  const t = r.covered ? `${+r.value}% is ${money(r.share)}, minus ${money(r.covered)} of ${COVERS[r.covers]}` : ruleText({ ...r, covers: null });
+  return t + (r.short ? '. Not enough left for all of it' : '');
+}
+const sig = l => JSON.stringify(l.map(r => [r.name, r.kind, r.how, +r.value, r.covers || '']));
+const presetOf = () => Object.keys(PRESETS).find(k => sig(PRESETS[k].rules) === sig(BUD().rules)) || '';
+function usePreset(k) {
+  const old = BUD().rules; if (!PRESETS[k]) return;
+  BUD().rules = presetRules(k); touchSettings(); render();
+  toast(`Using the ${k} rule`, () => { BUD().rules = old; touchSettings(); render(); });
+}
 function budgetCard() { // short version for Home
   const j = budJob(); if (!j || !schedKnown(j)) return '';
   const p = budgetPlan(j, 'cur'); if (!p.hasCur) return '';
-  return `<button type="button" class="budcard" data-act="bud-open"><span>${p.left < 0 ? 'Short for bills' : 'Free to spend'} until ${fmtDate(p.to)}</span>
-    <b class="${p.left < 0 ? 'out' : ''}">${p.c.paid && p.others.every(o => o.paid) ? '' : '≈ '}${money(p.left < 0 ? -p.left : p.free)}</b>
-    <small>${money(p.due)} for bills${p.hold ? ` · ${money(p.hold)} held for the next ones` : ''} · ${money(p.save)} to save</small></button>`;
+  return `<button type="button" class="budcard" data-act="bud-open"><span>${p.left < 0 ? 'Short for bills' : 'Left to spend'} until ${fmtDate(p.to)}</span>
+    <b class="${p.left < 0 ? 'out' : ''}">${p.c.paid && p.others.every(o => o.paid) ? '' : '≈ '}${money(p.left < 0 ? -p.left : p.spend)}</b>
+    <small>${money(p.due)} for bills${p.hold ? ` · ${money(p.hold)} held for the next ones` : ''} · ${money(p.save)} to set aside</small></button>`;
 }
 function renderBudget() {
   const j = budJob(), rules = BUD().rules;
-  const pct = sum(rules.filter(r => r.how !== 'fixed'), r => +r.value || 0);
+  const preset = presetOf();
   const rulesHtml = `<h2>Your rules</h2>
-  <p class="note">Bills are covered first. Then fixed amounts come out, then percentages split what remains. Anything no rule takes is free to spend.</p>
+  <label>Start from a common rule <select id="budPreset">${preset ? '' : '<option value="" selected>My own rules</option>'}${Object.keys(PRESETS).map(k => `<option value="${k}"${k === preset ? ' selected' : ''}>${k}${k === '50/30/20' ? ' (most common)' : ''}</option>`).join('')}</select></label>
+  <p class="note">${preset ? PRESETS[preset].note + ' Tap a rule to change it.' : 'Pick a common rule to start over from it, or keep changing your own.'} Bills are always covered first.</p>
   <ul class="list">${rules.map(r => `<li class="item" data-act="rule-edit" data-id="${esc(r.id)}" role="button" tabindex="0">
-      <div class="grow"><b>${esc(r.name)}<span class="badge${r.kind === 'save' ? ' save' : ''}">${r.kind === 'save' ? 'Saving' : 'Spending'}</span></b><small>${ruleText(r)}</small></div>
+      <div class="grow"><b>${esc(r.name)}<span class="badge${r.kind === 'save' ? ' save' : ''}">${r.kind === 'save' ? 'Set aside' : 'Spending'}</span></b><small>${ruleText(r)}</small></div>
       <span class="amt">${r.how === 'fixed' ? money(+r.value || 0) : (+r.value || 0) + '%'}</span></li>`).join('')}
-    <li class="item plain"><div class="grow"><b>Free to spend</b><small>Whatever is left</small></div><span class="amt">${pct < 100 ? cents(100 - pct) + '%' : '0%'}</span></li></ul>
+    </ul>
   <div class="row-btns"><button type="button" class="btn" data-act="rule-add">Add a rule</button></div>`;
   if (!j || !schedKnown(j)) {
     $('tab-budget').innerHTML = `<h2>Budget</h2><p class="empty">${j ? `The budget needs to know when ${esc(j.name)} pays you. Confirm your first paycheck and it fills in.` : 'Add your job first, so the budget knows your paychecks.'}
@@ -628,13 +664,13 @@ function renderBudget() {
   const p = budgetPlan(j, budView);
   const isCur = p.hasCur && budView === 'cur', est = !p.c.paid || p.others.some(o => !o.paid), ap = est ? '≈ ' : '', short = p.left < 0;
   const unknown = jobs().filter(x => x.id !== j.id && !schedKnown(x) && +x.rate);
-  const parts = [['bills', Math.min(p.due, p.income)], ['hold', p.hold], ['save', p.save], ['spend', cents(sum(p.rows.filter(r => r.kind !== 'save'), r => r.amount) + p.free)]];
+  const parts = [['bills', Math.min(p.due, p.income)], ['hold', p.hold], ['save', p.save], ['spend', p.spend]];
   const line = (cls, name, sub, amt) => `<li class="bline"><i class="sw ${cls}"></i><div><b>${name}</b><small>${sub}</small></div><span class="amt">${amt}</span></li>`;
   $('tab-budget').innerHTML = `
   <div class="hero">
-    <p class="lbl">${short ? 'Short for bills' : 'Free to spend'} until ${fmtDate(p.to)}</p>
-    <p class="big">${ap}${money(short ? -p.left : p.free)}</p>
-    <p>${short ? `Bills come to ${money(p.due)}, more than the ${money(p.income)} coming in.` : `About ${money(p.free / p.days * 7)} a week · ${money(p.save)} to save`}</p>
+    <p class="lbl">${short ? 'Short for bills' : 'Left to spend'} until ${fmtDate(p.to)}</p>
+    <p class="big">${ap}${money(short ? -p.left : p.spend)}</p>
+    <p>${short ? `Bills come to ${money(p.due)}, more than the ${money(p.income)} coming in.` : `About ${money(p.spend / p.days * 7)} a week · ${money(p.save)} to set aside`}</p>
   </div>
   ${p.hasCur ? `<div class="seg">${[['cur', 'This paycheck'], ['next', 'Next paycheck']].map(([k, l]) => `<button type="button" class="${budView === k ? 'on' : ''}" aria-pressed="${budView === k}" data-act="bud-view" data-v="${k}">${l}</button>`).join('')}</div>` : ''}
   ${jobs().length > 1 ? `<label>Plan around paydays from <select id="budJob">${jobs().map(x => `<option value="${esc(x.id)}"${x.id === j.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
@@ -644,10 +680,10 @@ function renderBudget() {
   <ul class="blines">
     ${line('none', `${esc(j.name)} paycheck`, p.c.paid ? `Paid ${fmtDate(p.c.paid.date)}, your real take-home` : `Estimate${isCur ? ', not confirmed yet' : `, expected ${payRange(j, p.c.pay).filter((d, i, a) => a.indexOf(d) === i).map(d => fmtDate(d)).join(' – ')}`}${taxOn() ? '' : ', before tax'}${p.c.usual ? '. Uses your usual hours for weeks not on your schedule' : ''}`, `${p.c.paid ? '' : '≈ '}${money(p.c.amount)}`)}
     ${p.others.map(o => line('none', `${esc(o.name)} paycheck`, o.paid ? `Paid ${fmtDate(o.date)}` : `Estimate, by ${fmtDate(o.date)}`, `${o.paid ? '' : '≈ '}${money(o.amount)}`)).join('')}
-    ${line('bills', 'Bills', `${p.bills.length} due by ${fmtDate(p.to)}`, money(-p.due))}
+    ${line('bills', 'Bills and subscriptions', `${p.bills.length} due by ${fmtDate(p.to)}`, money(-p.due))}
     ${p.hold ? line('hold', 'Hold for the next bills', "Your next paycheck looks too small for the bills it has to cover", money(-p.hold)) : ''}
-    ${p.rows.map(r => line(r.kind === 'save' ? 'save' : 'spend', esc(r.name), ruleText(r) + (r.short ? '. Not enough left for all of it' : ''), money(-r.amount))).join('')}
-    ${line('spend', 'Free to spend', 'Whatever is left', money(p.free))}
+    ${p.rows.map(r => line(r.kind === 'save' ? 'save' : 'spend', esc(r.name), ruleLine(r), money(r.amount))).join('')}
+    ${p.free > 0 || !p.rows.some(r => r.kind !== 'save') ? line('spend', 'Everything else', 'Not taken by any rule, yours to spend', money(p.free)) : ''}
   </ul>
   ${isCur && !p.c.paid ? `<div class="row-btns"><button type="button" class="btn small" data-act="pay-confirm" data-job="${esc(j.id)}" data-a="${p.c.a}" data-b="${p.c.b}" data-pay="${p.c.pay}">I got paid</button></div>` : ''}
   ${!taxOn() && !p.c.paid ? '<p class="note">Estimates are before tax, so the real amount will be lower. Turn on a tax estimate in Settings.</p>' : ''}
@@ -662,7 +698,7 @@ let editRuleId = null;
 function openRule(id) {
   const r = BUD().rules.find(x => x.id === id); editRuleId = r ? r.id : null;
   $('ruleTitle').textContent = r ? 'Edit rule' : 'Add a rule';
-  $('rName').value = r ? r.name : ''; $('rKind').value = r ? r.kind : 'save'; $('rHow').value = r ? r.how : 'pct'; $('rValue').value = r ? r.value : '';
+  $('rName').value = r ? r.name : ''; $('rKind').value = r ? r.kind : 'save'; $('rHow').value = r ? r.how : 'pay'; $('rValue').value = r ? r.value : '';
   $('rDelete').hidden = !r; $('rMsg').textContent = '';
   $('ruleDlg').showModal();
   setTimeout(() => $(r ? 'rValue' : 'rName').focus(), 50);
@@ -672,9 +708,9 @@ $('ruleForm').addEventListener('submit', e => {
   let msg = ''; const v = +$('rValue').value || 0;
   if (!$('rName').value.trim()) msg = 'Give the rule a name.';
   else if (v <= 0) msg = 'Enter an amount above 0.';
-  else if ($('rHow').value === 'pct') {
-    const room = cents(100 - sum(BUD().rules.filter(r => r.how !== 'fixed' && r.id !== editRuleId), r => +r.value || 0));
-    if (v > room) msg = `Percentages can't add up to more than 100%. You have ${room}% left to give.`;
+  else if ($('rHow').value !== 'fixed') {
+    const room = cents(100 - sum(BUD().rules.filter(r => r.how === $('rHow').value && r.id !== editRuleId), r => +r.value || 0));
+    if (v > room) msg = `Percentages can't add up to more than 100%. ${room > 0 ? `You have ${room}% left to give.` : 'Lower another rule first.'}`;
   }
   if (msg) { e.preventDefault(); $('rMsg').textContent = msg; }
 });
@@ -683,6 +719,7 @@ $('ruleDlg').addEventListener('close', () => {
   const rules = BUD().rules, i = rules.findIndex(r => r.id === editRuleId);
   if (v === 'save') {
     const rec = { id: editRuleId || uid(), name: $('rName').value.trim(), kind: $('rKind').value, how: $('rHow').value, value: cents(+$('rValue').value || 0) };
+    if (i >= 0 && rules[i].covers && rec.kind === 'spend' && rec.how !== 'pct') rec.covers = rules[i].covers;
     if (i >= 0) rules[i] = rec; else rules.push(rec);
     touchSettings(); render();
   } else if (v === 'delete' && i >= 0) {
@@ -1152,7 +1189,8 @@ document.addEventListener('change', e => {
   const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0], setPayFreq: ['payFreq', v => v], setPeriodEnd: ['periodEnd', v => v], setPayLag: ['payLag', v => Math.max(0, Math.min(31, Math.round(+v || 0)))], setPayEarly: ['payEarly', v => Math.max(0, Math.min(6, Math.round(+v || 0)))], setPayLate: ['payLate', v => Math.max(0, Math.min(6, Math.round(+v || 0)))] };
   if (t.id === 'setTaxMode') { s.taxMode = t.value; touchSettings(); render(); return; }
   const map = { setTax: ['taxPct', v => Math.min(60, Math.max(0, +v || 0))], setWeek: ['weekStart', v => +v] };
-  if (t.id === 'budJob') { BUD().jobId = t.value; touchSettings(); render(); }
+  if (t.id === 'budPreset') usePreset(t.value);
+  else if (t.id === 'budJob') { BUD().jobId = t.value; touchSettings(); render(); }
   else if (t.id === 'jobPick') { s.activeJob = t.value; touchSettings(); render(); }
   else if (jobMap[t.id] && J()) { const [k, f] = jobMap[t.id]; J()[k] = f(t.value); touchSettings(); render(); }
   else if (map[t.id]) {

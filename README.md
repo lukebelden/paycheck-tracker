@@ -70,8 +70,10 @@ New job and don't know your payday yet? Leave it. The card shows what you've ear
 The **Budget** tab plans one paycheck at a time:
 
 1. **Bills first.** It sets aside every bill due by your next payday. If payday can land on a range of days, it plans for the last one. If your next check looks too small for its own bills, it holds some of this one back.
-2. **Then your rules.** Fixed amounts come out first, then percentages split what remains. It starts with one rule, **Savings 20%**. Tap a rule to change it, or **Add a rule** for another saving or spending amount.
-3. **The rest is free to spend.**
+2. **Then your rules.** It starts with the common **50/30/20** rule: 50% of your take-home pay for needs, 30% for wants, 20% for savings and extra debt payments. Bills come out of the needs share and subscriptions out of the wants share. You can switch to **80/20** or **70/20/10**, tap a rule to change it, or **Add a rule** of your own as a percent or a dollar amount.
+3. **Left to spend** is what's still yours until next payday. If bills run over their share, savings keep theirs and spending shrinks first.
+
+Where the rules come from: [50/30/20 (Chase)](https://www.chase.com/personal/banking/education/budgeting-saving/50-20-30-budget-rule), [70/20/10 (NerdWallet)](https://www.nerdwallet.com/finance/learn/70-20-10-budget), [80/20 (SuperMoney)](https://www.supermoney.com/80-20-budget-rule).
 
 Once you press **I got paid**, the budget uses your real take-home. Until then it uses the estimate, marked with ≈. Weeks with nothing on your schedule yet count as your usual hours. The app only does the math: it doesn't move money or track purchases.
 
