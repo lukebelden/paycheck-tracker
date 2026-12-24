@@ -58,6 +58,10 @@ Every paycheck starts as **expected**. Nothing counts as paid until you say so:
 
 New job and don't know your payday yet? Leave it. The card shows what you've earned so far and says "Payday not known yet". Your first confirmed check, with its pay period dates, sets the pay schedule, and the app works out the next paydays from it. If your check can land on any of a few days (say Monday to Wednesday), open **Edit job** and set how many days early or late payday can be. The app then shows a payday range, and a check only shows as **not confirmed yet** once the whole range has passed. Getting paid early or late doesn't move later paydays. Tap **Paid** on a check to edit or delete it.
 
+**Check your pay stub (optional):** on a paid check, tap **Check my pay stub** and type the hours, the pay before tax and the taxes from the stub. The app tells you if the stub doesn't match what you logged for those dates, and about how much money that is.
+
+**Money left over:** when you save a new check, the app asks if anything is left from the last one. Put it toward a savings goal, or tap **Nothing left**. It's kept apart from the savings your new paycheck sets aside, so nothing is counted twice.
+
 ### 5. Add your bills and subscriptions
 
 1. Tap **Bills**.
@@ -65,6 +69,12 @@ New job and don't know your payday yet? Leave it. The card shows what you've ear
 3. Enter the amount, how often it repeats and when it's next due.
 4. **Time to pay after the due date** is how long you have before it counts as overdue. Loans start with *until the next due date*, autopay with none, and everything else with 5 days. Change it to match the real terms, since some companies charge a late fee sooner.
 5. When you pay one, tap **Mark paid**. The due date moves to the next cycle.
+
+**Reminders on your phone:** on the **Bills** tab, tap **Set up** under *Get reminded on your phone*. It makes a calendar file with repeating events for your bills and paydays. Each alerts you at 9 AM: bills the day before (or 3 days or a week) and on the day, paydays on the first day the check can land.
+
+- Do it on your phone. On an iPhone, tap **Save to Files**, open the file in the **Files** app, then tap **Add All**.
+- The events repeat, and marking a bill paid doesn't change them. If you add, move or delete a bill, or your payday changes, Home says **Update your calendar reminders**, names the old events to delete, and gives you a file with only the new ones.
+- An iPhone calendar can't be updated by the app, so the old events stay until you delete them. A separate calendar just for bills makes that easy.
 
 ### 6. Budget each paycheck
 
@@ -90,6 +100,7 @@ With more than one job, pick whose paydays to plan around. Checks from your othe
 - Change the wait in **Settings → History**: 1 week, 2 weeks, 30 days or 90 days.
 - Nothing is deleted, and totals and paycheck estimates stay the same.
 - Unpaid bills, checks you haven't confirmed and shifts without actual hours stay on the main pages until you finish them.
+- **Year summary**, at the top, adds up the hours, pay before tax, taxes and take-home of the checks you were paid that year, to compare with your W-2. It downloads as one page you can open or print. Anything not typed in from a pay stub is marked **≈**, an estimate.
 - A week that crosses two months is split between them, so each month's totals are exact.
 
 ### 8. Sync your phone and computer (optional)
@@ -118,6 +129,10 @@ It's an estimate for a single filer using the standard deduction, based on your 
 **Settings → Sign-in and demo → Turn on.** The app then asks for your passcode when it opens and after 5 minutes in the background. Your data on the device and your synced Gist copy are encrypted with it (AES-256), so even someone with the Gist link can't read them. Set the **same passcode** on each device. If you forget it, the data can't be recovered, so download a backup first.
 
 **Remember this device:** tick it on the lock screen (or press **Remember this device** in Settings) and that phone or computer opens without the passcode. Each device chooses for itself. Anyone who can open that device can then open the app. **Lock now and forget this device** or **Stop remembering** turns it off.
+
+### Backups
+
+**Settings → Backup → Download backup** saves everything in one file. Home reminds you once a month, and **Not now** asks again in a week. The backup and the year summary are **not encrypted**, even with a passcode on, so keep them somewhere private.
 
 ### Light or dark
 
@@ -164,7 +179,7 @@ npx serve . -l tcp://localhost:3000
 
 This repo is **public**. Your shifts, bills, jobs and token are never stored in these files. Three safeguards stop anything personal getting committed by accident:
 
-1. **`.gitignore`** keeps backups, archives, `.env` files and keys out of git.
+1. **`.gitignore`** keeps backups, calendar files, pay summaries, archives, `.env` files and keys out of git.
 2. **Pre-commit check** (`.githooks/pre-commit`) stops a commit that adds a GitHub token, a private key, or any word from your private list.
    - Turn it on once per copy of the repo: `git config core.hooksPath .githooks`
    - Copy `.private-words.example` to `.private-words` and list your employer, pay rate, username and so on. Git ignores that file, so the list stays private.

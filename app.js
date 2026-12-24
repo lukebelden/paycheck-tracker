@@ -149,7 +149,7 @@ function demoData() {
     bill('Cloud storage', 29.99, 'subscription', 'Software', 'yearly', d(45), true)
   ];
   const pe = parse(a.periodEnd), pa = ymd(addDays(pe, -27)), pb = ymd(addDays(pe, -14));
-  const paychecks = [{ id: 'demo-check-1', jobId: a.id, a: pa, b: pb, date: ymd(addDays(parse(pb), 5)), amount: 812.4, updatedAt: now }];
+  const paychecks = [{ id: 'demo-check-1', jobId: a.id, a: pa, b: pb, date: ymd(addDays(parse(pb), 5)), amount: 812.4, stubMin: 3510, gross: 1009.13, tax: 196.73, updatedAt: now }];
   const goals = [{ id: 'demo-goal-1', name: 'Emergency fund', target: 500, by: '', createdAt: now - 1, updatedAt: now }, { id: 'demo-goal-2', name: 'Vacation', target: 800, by: d(150), createdAt: now, updatedAt: now }];
   const deposits = [{ id: 'demo-dep-1', goalId: 'demo-goal-1', date: d(-20), amount: 180, start: true, updatedAt: now }, { id: 'demo-dep-2', goalId: 'demo-goal-1', date: d(0), amount: 60, updatedAt: now }];
   return { settings, shifts, bills, paychecks, goals, deposits };
@@ -329,14 +329,45 @@ function yearTakeHome(j, ss) {
   const covered = s => got.some(p => p.a && p.b && s.date >= p.a && s.date <= p.b);
   return sum(got, p => +p.amount || 0) + net(sum(ss.filter(s => !covered(s)), shiftPay));
 }
+// Pay stub check (optional): the hours and pay you typed from a stub, next to what you logged for the same dates.
+const hasNum = v => v !== undefined && v !== null && v !== '';
+const gapText = m => fmtH(Math.abs(m) / 60).replace(/^0h /, ''); // 30m, 1h 5m
+function stubCheck(j, p) { // p: {a, b, stubMin, gross}. Returns null when there's nothing to compare
+  if (!hasNum(p.stubMin) && !hasNum(p.gross)) return null;
+  if (!p.a || !p.b) return { ok: false, tag: 'Needs dates', text: 'Add the pay period dates, and the app compares your stub with your shifts.' };
+  const c = paycheck(j, [p.a, p.b]);
+  if (!c.count) return { ok: false, tag: 'No shifts', text: 'You have no shifts saved for those dates, so there is nothing to compare.' };
+  const rate = c.hours ? c.gross / c.hours : +j.rate || 0, out = []; let ok = true, tag = 'Matches stub';
+  if (hasNum(p.stubMin)) {
+    const gap = Math.round(+p.stubMin - c.hours * 60), near = Math.max(1, Math.ceil(c.count * .6)); // timecards round each shift to 0.01 h
+    if (Math.abs(gap) <= near) out.push(`Hours match: ${fmtHD(+p.stubMin / 60)}.`);
+    else {
+      ok = false; tag = `Stub ${gapText(gap)} ${gap < 0 ? 'short' : 'over'}`;
+      out.push(`Your stub has ${gapText(gap)} (${dec(Math.abs(gap) / 60)}) ${gap < 0 ? 'less' : 'more'} than you logged: ${dec(+p.stubMin / 60)} on the stub, ${dec(c.hours)} in the app. That's about ${money(Math.abs(gap) / 60 * rate)} before tax.`,
+        gap < 0 ? 'If the dates are right, ask your manager about it.' : 'Look for a shift you forgot to add.');
+    }
+    if (c.logged < c.count) out.push(`${c.count - c.logged} shift${c.count - c.logged === 1 ? ' has' : 's have'} no actual hours yet, so scheduled hours were used.`);
+  }
+  if (hasNum(p.gross)) {
+    const want = hasNum(p.stubMin) ? +p.stubMin / 60 * rate : c.gross, gap = cents(+p.gross - want);
+    if (Math.abs(gap) > Math.max(1, rate * .02 * c.count)) {
+      if (ok) tag = `Pay ${money(Math.abs(gap))} ${gap < 0 ? 'short' : 'over'}`;
+      ok = false;
+      out.push(`Pay before tax is ${money(Math.abs(gap))} ${gap < 0 ? 'less' : 'more'} than your hourly rate times ${hasNum(p.stubMin) ? 'the hours on the stub' : 'the hours you logged'}.${gap > 0 ? ' That can be overtime or tips.' : ''}`);
+    } else out.push('Pay before tax matches your rate.');
+  }
+  return { ok, tag, text: out.join(' ') };
+}
 function checkCard(j, c, title) {
   const [rx, ry] = payRange(j, c.pay), d = daysUntil(rx), paid = paidFor(j, c), name = jobs().length > 1 ? ' · ' + esc(j.name) : '';
   if (paid && paid.a && paid.b) c = paycheck(j, [paid.a, paid.b]); // the dates you entered from your pay stub
+  const stub = paid && stubCheck(j, paid);
   if (paid) return `<div class="check paidcheck">
     <div class="check-top"><span>Paid${name}</span><b>${fmtDate(paid.date)}</b></div>
     <div class="check-amt"><b>${money(paid.amount)}</b><small>you got paid · estimate was ≈ ${money(taxOn() ? c.net : c.gross)}</small></div>
     <small>Pay period ${rangeText(c)} · ${fmtHD(c.hours)}</small>
-    <div class="row-btns"><button type="button" class="btn small ghost" data-act="pay-edit" data-id="${esc(paid.id)}">Edit</button></div>
+    ${stub ? `<p class="stubres${stub.ok ? '' : ' warn'}">${stub.ok ? '✓ ' : ''}${esc(stub.text)}</p>` : ''}
+    <div class="row-btns"><button type="button" class="btn small ghost" data-act="pay-edit" data-id="${esc(paid.id)}">Edit</button>${stub ? '' : `<button type="button" class="btn small ghost" data-act="pay-edit" data-stub="1" data-id="${esc(paid.id)}">Check my pay stub</button>`}</div>
   </div>`;
   const late = daysUntil(ry) < 0; // only after the whole payday window has passed
   return `<div class="check expected${late ? ' late' : ''}">
@@ -383,7 +414,7 @@ function pastChecks(j) {
   return `<table class="tax checks"><thead><tr><th>Payday</th><th>Hours</th><th>Take-home</th><th>Status</th></tr></thead><tbody>${shown.map(({ c, pd }) => `<tr>
     <td>${shortDate(pd ? pd.date : c.pay)}<small>${pd && pd.a && pd.b ? `${shortDate(pd.a)} – ${shortDate(pd.b)}` : c ? rangeText(c) : 'no pay period entered'}</small></td>
     <td>${c ? fmtHD(c.hours) : '—'}</td><td>${pd ? `<b>${money(pd.amount)}</b>${c ? `<small>estimate was ≈ ${money(taxOn() ? c.net : c.gross)}</small>` : ''}` : c ? `≈ ${money(taxOn() ? c.net : c.gross)}<small>estimate</small>` : '—'}</td>
-    <td>${pd ? `<button type="button" class="linkbtn paid-tag" data-act="pay-edit" data-id="${esc(pd.id)}">✓ Paid</button>`
+    <td>${pd ? `<button type="button" class="linkbtn paid-tag" data-act="pay-edit" data-id="${esc(pd.id)}">✓ Paid</button>${(x => x ? `<small class="${x.ok ? '' : 'due-late'}">${x.tag}</small>` : '')(stubCheck(j, pd))}`
       : `<button type="button" class="btn small" data-act="pay-confirm" data-job="${esc(j.id)}" data-a="${c.a}" data-b="${c.b}" data-pay="${c.pay}">Not confirmed · I got paid</button>`}</td></tr>`).join('')}</tbody></table>`;
 }
 
@@ -559,6 +590,174 @@ function budgetPlan(j, which) {
   }
   const { rows, free } = splitRules(p.left - p.hold, p.income, p.bills);
   return { ...p, hasCur: !!cur, rows, free, spend: cents(sum(rows.filter(r => r.kind !== 'save'), r => r.amount) + free), save: cents(sum(rows.filter(r => r.kind === 'save'), r => r.amount)), days: Math.max(1, daysUntil(p.to) - daysUntil(p.c.start)) };
+}
+
+/* ---------- backup reminder: once a month, or a week after "Not now" ---------- */
+const BACKUP_FROM = 'pt-backup-from'; // the day this device started counting, for data that was never backed up
+let backupFrom = today();
+try { const v = localStorage.getItem(BACKUP_FROM); if (v) backupFrom = v; else localStorage.setItem(BACKUP_FROM, backupFrom); } catch (e) { }
+function backupDue() {
+  const k = S().backup || {};
+  if (demo || locked || !(live(data.shifts).length || live(data.bills).length || live(data.paychecks).length)) return false;
+  return daysUntil(k.at || backupFrom) <= -30 && !(k.later && k.later > today());
+}
+
+/* ---------- calendar reminders ----------
+   The site has no server, so it can't send notifications. Instead it makes a calendar file (.ics) with repeating
+   events and alerts for bills and paydays. An iPhone ignores a changed event that has the same UID, so the UID holds
+   a fingerprint of the event: unchanged ones never double up, and a changed one comes in as new. The app remembers
+   what it put in the file, and says which old events to delete. */
+const REMIND = { 1: 'The day before', 3: '3 days before', 7: 'A week before' };
+const remindDays = () => S().calendar && REMIND[S().calendar.remind] ? +S().calendar.remind : 1;
+const dayNo = d => Math.round(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8)) / 864e5);
+const finger = x => { let h = 5381; for (const c of JSON.stringify(x)) h = (h * 33 ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
+const icsText = t => String(t).replace(/[\\;,]/g, '\\$&').replace(/\r?\n/g, '\\n');
+const icsLine = l => { // lines are at most 75 bytes, then carry on after a space
+  let out = '', n = 0;
+  for (const c of l) { const w = new TextEncoder().encode(c).length; if (n + w > 74) { out += '\r\n '; n = 1; } out += c; n += w; }
+  return out;
+};
+function repeatRule(freq, day) { // day: day of the month. Short months use their last day, like the app does
+  if (freq === 'weekly' || freq === 'biweekly') return `FREQ=WEEKLY;INTERVAL=${freq === 'weekly' ? 1 : 2}`;
+  const days = day > 28 ? [28, 29, 30, 31].filter(d => d <= day).join(',') + ';BYSETPOS=-1' : day;
+  return `FREQ=MONTHLY;INTERVAL=${freq === 'monthly' ? 1 : freq === 'quarterly' ? 3 : 12};BYMONTHDAY=${days}`;
+}
+function calEvents(remind = remindDays()) { // one entry per bill and job: {key, title, v (fingerprint), on: [[first day, last day]], rule, note, alerts}
+  const out = [], before = remind === 1 ? '-PT15H' : `-P${remind - 1}DT15H`, morning = 'PT9H'; // 9 AM that many days before, and 9 AM on the day
+  for (const b of live(data.bills)) {
+    const day = b.day || parse(b.next).getDate(), wk = { weekly: 7, biweekly: 14 }[b.freq], mo = { quarterly: 3, monthly: 1 }[b.freq] || 12, g = graceOf(b);
+    const title = `${b.name} ${b.autopay ? 'autopay' : 'due'}`, phase = wk ? dayNo(b.next) % wk : [day, (+b.next.slice(0, 4) * 12 + +b.next.slice(5, 7)) % mo];
+    out.push({ key: 'bill-' + b.id, title, v: finger([title, b.freq, phase, g, remind]), on: [[b.next, b.next]], rule: repeatRule(b.freq, day), alerts: b.autopay ? [before] : [before, morning],
+      note: `${money(+b.amount || 0)} when this was added.\n${b.autopay ? 'Make sure the money is in your account.' : (g === '0' ? 'Pay by this day.' : g === 'next' ? 'You can pay until the next due date.' : `You have ${g} days after this to pay.`) + ' Already paid? Ignore this one.'}` });
+  }
+  for (const j of jobs()) {
+    if (!+j.rate || !schedKnown(j)) continue;
+    const f = payF(j), len = { weekly: 7, biweekly: 14 }[f], on = [];
+    let p = periodFor(j, ymd(addDays(new Date(), -45)));
+    for (let i = 0; i < 40 && on.length < (len ? 1 : PAYF[f].n); i++, p = nextPeriod(j, p)) { const pay = payday(j, p[1]), r = payRange(j, pay); if (r[1] >= today() && !paidFor(j, { b: p[1], pay })) on.push(r); }
+    if (!on.length) continue;
+    out.push({ key: 'pay-' + j.id, title: `Payday: ${j.name}`, v: finger([j.name, f, len ? dayNo(on[0][0]) % len : +j.payLag || 0, +j.payEarly || 0, +j.payLate || 0]), on, rule: len ? repeatRule(f) : '', alerts: [morning],
+      note: `${on[0][0] === on[0][1] ? 'Your check is expected today.' : 'Your check can land on any of these days.'} When it comes, open Paycheck Tracker and press I got paid.` });
+  }
+  return out;
+}
+function icsFile(events) {
+  const day = d => d.replace(/-/g, ''), stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Paycheck Tracker//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Bills and paydays'];
+  for (const e of events) for (const [a, b] of e.on) {
+    lines.push('BEGIN:VEVENT', `UID:${e.key}-${e.v}${e.rule ? '' : '-' + day(a)}@paycheck-tracker`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${day(a)}`, `DTEND;VALUE=DATE:${day(ymd(addDays(parse(b), 1)))}`);
+    if (e.rule) lines.push('RRULE:' + e.rule);
+    lines.push('SUMMARY:' + icsText(e.title), 'DESCRIPTION:' + icsText(e.note), 'TRANSP:TRANSPARENT');
+    for (const t of e.alerts) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsText(e.title), 'TRIGGER:' + t, 'END:VALARM');
+    lines.push('END:VEVENT');
+  }
+  return [...lines, 'END:VCALENDAR', ''].map(icsLine).join('\r\n');
+}
+function calDiff(remind) { // null until you've added them; then what's new or changed, and which old events to delete
+  const c = S().calendar; if (!c || !c.items) return null;
+  const now = calEvents(remind), keys = new Set(now.map(e => e.key)), ended = !!c.until && c.until < ymd(addDays(new Date(), 30));
+  const add = now.filter(e => !c.items[e.key] || c.items[e.key].v !== e.v || (ended && !e.rule));
+  const drop = Object.entries(c.items).filter(([k, x]) => !keys.has(k) || now.some(e => e.key === k && e.v !== x.v)).map(([, x]) => x.title);
+  return add.length || drop.length ? { add, drop } : { add, drop, same: true };
+}
+const calStale = () => { const d = !demo && !locked && calDiff(); return d && !d.same ? d : null; };
+const listOf = (l, n = 3) => l.slice(0, n).join(', ') + (l.length > n ? ` and ${l.length - n} more` : '');
+const onIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const installed = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+let calRemind = 1, calSent = false;
+function openCal() { calRemind = remindDays(); calSent = false; drawCal(); $('calDlg').showModal(); }
+function drawCal() {
+  const d = calDiff(calRemind), all = calEvents(calRemind), first = !d;
+  const btn = (act, text, ghost) => `<button type="button" class="btn wide${ghost ? ' ghost' : ''}" data-act="${act}">${text}</button>`;
+  const how = onIOS ? `<ol class="steps">${installed() ? '<li>In the menu that opens, tap <b>Save to Files</b>, then open the <b>Files</b> app and tap the file.</li>' : '<li>If a list of events doesn\'t open by itself, open the file from your downloads.</li>'}<li>Tap <b>Add All</b> and pick a calendar. A separate one named "Bills" is easiest to clear out later.</li></ol>`
+    : '<p class="note">Do this on your phone, so the alerts show up there. On a computer, open the downloaded file with your calendar app.</p>';
+  $('calBody').innerHTML = `
+    <p>${first ? `Get an alert on your phone at 9 AM for ${all.length === 1 ? 'your 1 bill or payday' : `your ${all.length} bills and paydays`}. They repeat, so you add them once.` : d.same && !calSent ? 'Your calendar has everything. You only need to come back here if a bill or payday changes.' : calSent ? 'Follow these steps to finish:' : 'Some things changed since you added them.'}</p>
+    ${first || !calSent ? `<label>First alert for bills <select id="calWhen">${Object.entries(REMIND).map(([k, l]) => `<option value="${k}"${+k === calRemind ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    <p class="note">You also get one on the day itself, unless the bill is on autopay.</p>` : ''}
+    ${!first && d.drop.length ? `<p class="empty need-box"><b>First, delete these from your calendar:</b> ${esc(d.drop.join(', '))}. Pick "Delete All Future Events" for each one.</p>` : ''}
+    ${calSent || first || d.add.length ? how : ''}
+    <div class="row-btns">${first ? btn('cal-get', 'Add to my calendar') : d.same ? '' : d.add.length ? btn('cal-get', `Add ${d.add.length === 1 ? 'the new one' : `the ${d.add.length} new ones`}`) : btn('cal-done', 'I deleted them')}
+      ${first ? '' : btn('cal-all', 'Get the whole file again', true)}${!first && onIOS ? btn('cal-other', 'Nothing opened? Try another way', true) : ''}${first ? '' : btn('cal-off', 'Stop using calendar reminders', true)}</div>`;
+}
+function calSave() { // remember what the calendar should now hold
+  const all = calEvents(calRemind), dated = all.filter(e => !e.rule).map(e => e.on[e.on.length - 1][0]).sort();
+  S().calendar = { at: today(), remind: calRemind, until: dated[0] || '', items: Object.fromEntries(all.map(e => [e.key, { v: e.v, title: e.title }])) };
+  touchSettings(); render();
+}
+let calLast = null; // the last file made, for "Try another way"
+async function getCal(mode) { // mode: new (only what changed), all, other (same file, opened the other way)
+  if (demo) { toast('Exit the demo first. These are made-up bills.'); $('calDlg').close(); return; }
+  const d = calDiff(calRemind), text = mode === 'other' && calLast ? calLast : icsFile(mode === 'new' && d ? d.add : calEvents(calRemind)), name = 'bills-and-paydays.ics';
+  calLast = text;
+  const file = new File([text], name, { type: 'text/calendar' }), share = onIOS && installed() !== (mode === 'other') && navigator.canShare && navigator.canShare({ files: [file] });
+  if (share) { try { await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; saveFile(text, name, 'text/calendar'); } }
+  calSent = true; calSave(); drawCal();
+  if (share) return;
+  if (onIOS && !installed()) { await persistChain; const u = URL.createObjectURL(file); location.href = u; setTimeout(() => URL.revokeObjectURL(u), 60000); } // Safari shows its own "Add All" list
+  else saveFile(text, name, 'text/calendar');
+}
+document.addEventListener('change', e => { if (e.target.id === 'calWhen') { calRemind = +e.target.value; drawCal(); } });
+function calCard() { // on the Bills page
+  if (!live(data.bills).length) return '';
+  const c = S().calendar, stale = calStale();
+  return `<section class="card calrem"><div class="grow"><h2>${stale ? 'Your calendar needs an update' : c ? 'Calendar reminders are on' : 'Get reminded on your phone'}</h2>
+    <p class="note">${stale ? changedText(stale) : c ? `Added ${shortDate(c.at)}. Bills and paydays alert you at 9 AM.` : 'Put your bills and paydays in your phone\'s calendar, with alerts before they\'re due.'}</p></div>
+    <button type="button" class="btn small${c && !stale ? ' ghost' : ''}" data-act="cal-open">${stale ? 'Update' : c ? 'Change' : 'Set up'}</button></section>`;
+}
+const changedText = d => esc(d.add.length ? `New or changed: ${listOf(d.add.map(e => e.title))}` : `To remove: ${listOf(d.drop)}`);
+
+/* ---------- year summary, to hold next to a W-2 ----------
+   A W-2 goes by the day you were paid, so this adds up the paychecks you confirmed that year. Numbers from a pay
+   stub are real; anything worked out from your shifts or take-home is marked with ≈. */
+const payYears = () => [...new Set(live(data.paychecks).map(p => (p.date || '').slice(0, 4)).filter(Boolean))].sort().reverse();
+function yearJobs(y) {
+  const ps = live(data.paychecks).filter(p => (p.date || '').startsWith(y)).sort((a, b) => a.date.localeCompare(b.date)), ids = [...new Set([...jobs().map(j => j.id), ...ps.map(p => p.jobId)])];
+  return ids.map(id => {
+    const j = jobs().find(x => x.id === id) || { id, name: 'Deleted job', rate: 0 }, known = jobs().includes(j);
+    const rows = ps.filter(p => p.jobId === id).map(p => {
+      const c = p.a && p.b ? paycheck(j, [p.a, p.b]) : null, has = c && c.count, rate = has && c.hours ? c.gross / c.hours : +j.rate || 0, stub = hasNum(p.stubMin);
+      const hours = stub ? +p.stubMin / 60 : has ? c.hours : null, gross = hasNum(p.gross) ? +p.gross : stub && rate ? cents(hours * rate) : has ? cents(c.gross) : null;
+      const tax = hasNum(p.tax) ? +p.tax : gross === null ? null : cents(Math.max(0, gross - (+p.amount || 0)));
+      return { p, hours, gross, tax, net: +p.amount || 0, est: { hours: !stub, gross: !hasNum(p.gross), tax: !hasNum(p.tax) } };
+    });
+    const tot = k => ({ n: sum(rows, x => x[k] || 0), est: rows.some(x => x.est[k]), none: rows.every(x => x[k] === null) });
+    const got = rows.map(x => x.p), next = known && schedKnown(j) ? sum(jobShifts(j).filter(s => s.date.startsWith(y) && payday(j, periodFor(j, s.date)[1]).slice(0, 4) > y && !got.some(p => p.a && p.b && s.date >= p.a && s.date <= p.b)), shiftPay) : 0;
+    return { j, rows, hours: tot('hours'), gross: tot('gross'), tax: tot('tax'), net: sum(rows, x => x.net), next,
+      blank: rows.filter(x => x.gross === null).length, open: known ? pastRows(j).filter(r => !r.pd && r.c.pay.startsWith(y)).length : 0 };
+  }).filter(x => x.rows.length);
+}
+const estMoney = t => t.none ? 'Not known' : (t.est ? '≈ ' : '') + money(t.n);
+const estHours = t => t.none ? 'Not known' : (t.est ? '≈ ' : '') + fmtHD(t.n);
+function yearNotes(x, y) {
+  const n = +y + 1, out = [];
+  if (x.open) out.push(`${x.open} paycheck${x.open === 1 ? " isn't" : "s aren't"} confirmed yet, so ${x.open === 1 ? "it isn't" : "they aren't"} counted.`);
+  if (x.blank) out.push(`${x.blank} paycheck${x.blank === 1 ? ' has' : 's have'} no pay period dates or shifts, so only the take-home is counted.`);
+  if (x.next > 0) out.push(`About ${money(x.next)} you earned in ${y} is paid in ${n}, so it belongs on your ${n} W-2.`);
+  return out;
+}
+const YEAR_W2 = [['Pay before tax', 'Box 1 (box 1 is lower if money goes to things like a 401(k) or health insurance first)'], ['Taxes taken out', 'Boxes 2, 4, 6 and 17 added together, plus any state taxes your employer lists in box 14 (in Oregon, transit tax and Paid Leave)']];
+function openYear(y) {
+  const l = yearJobs(y), line = (a, b, sub) => `<li class="bline"><div><b>${a}</b>${sub ? `<small>${sub}</small>` : ''}</div><span class="amt">${b}</span></li>`;
+  $('yrTitle').textContent = `${y} pay summary${y === today().slice(0, 4) ? ' so far' : ''}`;
+  $('yrBody').innerHTML = `<p class="note">Paychecks you confirmed with a payday in ${y}, which is how a W-2 counts them. ≈ is an estimate, not a number from your pay stub.</p>
+    ${l.map(x => `<h3 class="sub">${esc(x.j.name)}</h3><ul class="blines">${line('Hours paid', estHours(x.hours), `${x.rows.length} paycheck${x.rows.length === 1 ? '' : 's'}`)}${line('Pay before tax', estMoney(x.gross), 'Compare with box 1')}${line(x.tax.est ? 'Taxes and deductions' : 'Taxes taken out', estMoney(x.tax), 'Compare with boxes 2, 4, 6 and 17 together')}${line('Take-home', money(x.net), 'What reached you')}</ul>
+    ${yearNotes(x, y).map(t => `<p class="note">${esc(t)}</p>`).join('')}`).join('')}
+    <p class="note">The file lists every paycheck. It has private pay details and isn't encrypted.</p>`;
+  $('yrSave').dataset.y = y; $('yearDlg').showModal();
+}
+function yearFile(y) { // one page that opens in any browser and prints
+  const cell = (v, est, f) => `<td>${v === null ? '–' : (est ? '≈ ' : '') + f(v)}</td>`, h = v => dec(v);
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${y} pay summary</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:820px;margin:24px auto;padding:0 16px;color:#111;background:#fff}h1{font-size:26px;margin:0}h2{margin:32px 0 8px;font-size:20px}.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px}th,td{text-align:right;padding:7px 8px;border-bottom:1px solid #ccc;white-space:nowrap}th:first-child,td:first-child{text-align:left}tfoot td{font-weight:700;border-top:2px solid #111}small{display:block;color:#555}</style></head><body>
+<h1>${y} pay summary</h1><p>Made ${fmtDate(today(), { month: 'long', day: 'numeric', year: 'numeric' })} with Paycheck Tracker. This is your own record, not a tax form.</p>
+<p><b>≈ is an estimate.</b> Hours and pay come from the shifts you logged, and taxes are the gap between that pay and what reached you, so they can include other deductions. Numbers without ≈ were typed in from a pay stub or are what you received.</p>
+${yearJobs(y).map(x => `<h2>${esc(x.j.name)}</h2><div class="wrap"><table><thead><tr><th>Paid on</th><th>Hours</th><th>Before tax</th><th>Taxes</th><th>Take-home</th></tr></thead><tbody>${x.rows.map(r => `<tr><td>${fmtDate(r.p.date, { month: 'short', day: 'numeric', year: 'numeric' })}${r.p.a && r.p.b ? `<small>${rangeText(r.p)}</small>` : ''}</td>${cell(r.hours, r.est.hours, h)}${cell(r.gross, r.est.gross, money)}${cell(r.tax, r.est.tax, money)}<td>${money(r.net)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Total</td>${cell(x.hours.none ? null : x.hours.n, x.hours.est, h)}${cell(x.gross.none ? null : x.gross.n, x.gross.est, money)}${cell(x.tax.none ? null : x.tax.n, x.tax.est, money)}<td>${money(x.net)}</td></tr></tfoot></table></div>${yearNotes(x, y).map(t => `<p>${esc(t)}</p>`).join('')}`).join('')}
+<h2>Compare with your W-2</h2><ul>${YEAR_W2.map(([a, b]) => `<li><b>${a}:</b> ${b}</li>`).join('')}</ul><p>If your W-2 is far off, compare it with the last pay stub of the year, which shows the totals for the year.</p></body></html>`;
+}
+function yearCard() { // top of History
+  const ys = payYears(); if (!ys.length) return '';
+  return `<section class="card yearcard"><h2>Year summary</h2><p class="note">Your total pay, hours and taxes, to compare with your W-2.</p><div class="row-btns">${ys.map(y => `<button type="button" class="btn small" data-act="year-open" data-y="${y}">${y}${y === today().slice(0, 4) ? ' so far' : ''}</button>`).join('')}</div></section>`;
 }
 
 /* ---------- views ---------- */
@@ -782,7 +981,8 @@ function renderHome() {
   const mShifts = shiftsBetween(mStart, mEnd);
   const missing = shiftsBetween(ymd(addDays(new Date(), -14)), t).filter(s => !hasActual(s) && shiftOver(s)).sort(byTime).reverse();
   const checks = homeChecks(), late = jobs().map(j => ({ j, c: unconfirmed(j) })).filter(x => x.c);
-  const many = jobs().length > 1, budget = budgetCard();
+  const many = jobs().length > 1, budget = budgetCard(), stale = calStale(), backup = backupDue();
+  const nudge = (title, sub, btns) => `<li class="item plain todo"><div class="grow"><b>${title}</b><small>${sub}</small></div><div class="nudge">${btns}</div></li>`;
 
   $('tab-home').innerHTML = `
   ${checks.length ? heroCheck(checks[0]) : `<div class="hero cash"><p class="lbl">Welcome</p><p class="big words">${J() ? `What does ${esc(J().name)} pay?` : 'Add your job'}</p>
@@ -790,8 +990,10 @@ function renderHome() {
     <button type="button" class="btn small" data-act="${J() ? 'job-edit' : 'job-add'}">${J() ? 'Set my hourly rate' : 'Add a job'}</button>${J() || demo ? '' : ' <button type="button" class="btn small ghost" data-act="demo-on">Try the demo</button>'}</div>`}
   ${budget}
 
-  ${missing.length || late.length ? `<section class="card todocard"><h2>To do</h2><ul class="list">${late.map(({ j, c }) => `<li class="item plain todo"><div class="grow"><b>Did you get paid${many ? ' by ' + esc(j.name) : ''}?</b><small>${rangeLabel(j, c.pay)} · ≈ ${money(taxOn() ? c.net : c.gross)}</small></div>${confirmBtn(j, c)}</li>`).join('')}
-    ${missing.slice(0, 3).map(s => `<li class="item todo" data-act="edit-shift" data-id="${esc(s.id)}" role="button" tabindex="0"><div class="grow"><b>How long did you work ${s.date === t ? 'today' : fmtDate(s.date)}?</b><small>${many && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}Scheduled ${schedLabel(s) || fmtH(shiftHours(s))}</small></div>${actualBox(s)}</li>`).join('')}</ul>
+  ${missing.length || late.length || stale || backup ? `<section class="card todocard"><h2>To do</h2><ul class="list">${late.map(({ j, c }) => `<li class="item plain todo"><div class="grow"><b>Did you get paid${many ? ' by ' + esc(j.name) : ''}?</b><small>${rangeLabel(j, c.pay)} · ≈ ${money(taxOn() ? c.net : c.gross)}</small></div>${confirmBtn(j, c)}</li>`).join('')}
+    ${missing.slice(0, 3).map(s => `<li class="item todo" data-act="edit-shift" data-id="${esc(s.id)}" role="button" tabindex="0"><div class="grow"><b>How long did you work ${s.date === t ? 'today' : fmtDate(s.date)}?</b><small>${many && jobName(s.jobId) ? esc(jobName(s.jobId)) + ' · ' : ''}Scheduled ${schedLabel(s) || fmtH(shiftHours(s))}</small></div>${actualBox(s)}</li>`).join('')}
+    ${stale ? nudge('Update your calendar reminders', changedText(stale), '<button type="button" class="btn small" data-act="cal-open">Update</button>') : ''}
+    ${backup ? nudge('Download a backup', `${(S().backup || {}).at ? `Your last one was ${shortDate(S().backup.at)}.` : 'It has been a month.'} It gets your data back if you lose your phone or forget your passcode.`, '<button type="button" class="btn small" data-act="export">Download</button><button type="button" class="btn small ghost" data-act="backup-later">Not now</button>') : ''}</ul>
     ${missing.length > 3 ? `<p class="note">${missing.length - 3} more on the Jobs page.</p>` : ''}</section>` : ''}
 
   <section class="card billcard">${secHead('Upcoming bills', 'bills', 'See all')}
@@ -900,6 +1102,7 @@ function renderBills() {
     <div class="tile"><span>Subscriptions</span><b>${money(sum(subs, monthly))}</b><small>${subs.length} of your ${all.length} bills</small></div>
   </div>
   <div class="row-btns"><button type="button" class="btn wide" data-act="add-bill">+ Add a bill or subscription</button></div>
+  ${calCard()}
   ${all.length ? fold('quick-bills', 'Common bills', 'Start from a ready-made one', quick) : quick}
   ${all.length ? `<div class="seg">${[['all', 'All'], ['bill', 'Bills'], ['subscription', 'Subscriptions']].map(([k, l]) => `<button type="button" class="${billFilter === k ? 'on' : ''}" aria-pressed="${billFilter === k}" data-act="filter" data-f="${k}">${l}</button>`).join('')}</div>` : ''}
   ${group('Due soon', shown.filter(b => b.next <= soon))}
@@ -996,7 +1199,7 @@ function goalMoney() { // this paycheck's savings: planned (without debt payoff)
   const j = budJob(); if (!j || !schedKnown(j)) return null;
   const p = budgetPlan(j, 'cur'); if (!p.hasCur) return null;
   const plan = cents(sum(p.rows.filter(r => r.kind === 'save' && r.id !== 'rule-debt'), r => r.amount)), ids = new Set(goalList().map(g => g.id));
-  const done = cents(sum(live(data.deposits).filter(d => ids.has(d.goalId) && !d.start && d.date >= p.c.start), d => +d.amount || 0));
+  const done = cents(sum(live(data.deposits).filter(d => ids.has(d.goalId) && !d.start && !d.left && d.date >= p.c.start), d => +d.amount || 0));
   return { plan, done, left: cents(Math.max(0, plan - Math.max(0, done))) };
 }
 function goalHint(g, left, m) {
@@ -1035,7 +1238,7 @@ function openGoal(id, preset) {
 }
 function goalHistory() {
   const l = editGoalId ? goalDeposits(editGoalId) : [];
-  $('gHistory').innerHTML = l.length ? `<h3 class="sub">History</h3><ul class="blines">${l.slice(0, 12).map(d => `<li class="bline"><div><b>${money(+d.amount || 0)}</b><small>${fmtDate(d.date)}${d.start ? ' · already saved' : d.amount < 0 ? ' · took out' : ''}</small></div>
+  $('gHistory').innerHTML = l.length ? `<h3 class="sub">History</h3><ul class="blines">${l.slice(0, 12).map(d => `<li class="bline"><div><b>${money(+d.amount || 0)}</b><small>${fmtDate(d.date)}${d.start ? ' · already saved' : d.left ? ' · left over from a paycheck' : d.amount < 0 ? ' · took out' : ''}</small></div>
     <button type="button" class="btn danger" data-act="dep-del" data-id="${esc(d.id)}" aria-label="Remove ${money(+d.amount || 0)} from ${esc(fmtDate(d.date))}">Remove</button></li>`).join('')}</ul>` : '';
 }
 function addDeposit(goalId, amount, date, start) {
@@ -1161,7 +1364,7 @@ function histRow(x) {
   if (x.kind === 'shift') return row('edit-shift', x.s.id, jobName(x.s.jobId) || 'Shift', `Shift${schedLabel(x.s) ? ' ' + schedLabel(x.s) : ''}`, `${fmtH(shiftHours(x.s))}<small>${money(shiftPay(x.s))} earned</small>`);
   if (x.kind === 'check') return row(jobName(x.p.jobId) ? 'pay-edit' : '', x.p.id, jobName(x.p.jobId) || 'Paycheck', `Paycheck${x.p.a && x.p.b ? ` for ${rangeText(x.p)}` : ''}`, `<span class="inc">+${money(x.amount)}</span>`);
   if (x.kind === 'bill') return row(x.b.deleted ? '' : 'edit-bill', x.b.id, x.b.name, `${x.b.type === 'subscription' ? 'Subscription' : 'Bill'} paid${x.h.due && x.h.due !== x.date ? `, due ${shortDate(x.h.due)}` : ''}`, money(-x.amount));
-  return row(x.g && !x.g.deleted ? 'goal-edit' : '', x.d.goalId, x.g ? x.g.name : 'Savings', x.d.start ? 'Already saved' : x.amount < 0 ? 'Took out of savings' : 'Put into savings', money(Math.abs(x.amount)));
+  return row(x.g && !x.g.deleted ? 'goal-edit' : '', x.d.goalId, x.g ? x.g.name : 'Savings', x.d.start ? 'Already saved' : x.d.left ? 'Left over, put into savings' : x.amount < 0 ? 'Took out of savings' : 'Put into savings', money(Math.abs(x.amount)));
 }
 function histGroups(l, key) { // [[key, items]], keeping the newest first
   const m = new Map();
@@ -1186,6 +1389,7 @@ function renderHistory() {
   const so = k => last.startsWith(k) ? `Through ${shortDate(last)}` : '';
   $('tab-history').innerHTML = `<div class="histhead"><h2>History</h2><button type="button" class="btn small ghost" data-act="hist-set">Change time</button></div>
   <p class="note">Finished things from more than ${histAge()} ago. Tap one to see or fix it.</p>
+  ${yearCard()}
   ${open ? `<p class="empty need-box">Still open, so not in here yet: ${open}.</p>` : ''}
   ${all.length ? histGroups(all, d => d.slice(0, 4)).map(([y, yl]) => `<div class="hyear">${fold('h-' + y, y, so(y), `${histSum(histTotals(yl))}
     ${histGroups(yl, d => d.slice(0, 7)).map(([m, ml]) => fold('h-' + m, fmtDate(m + '-01', { month: 'long' }), histLine(histTotals(ml)) + (so(m) && ` · ${so(m)}`),
@@ -1327,12 +1531,13 @@ function renderSettings() {
     <h3 class="sub">Demo</h3>
     <p>${demo ? 'Everything here is made up. Your real data is untouched.' : `Look around with made-up jobs, shifts and bills. Your real data is kept aside.${lockMeta ? ' You can also open it from the lock screen.' : ''}`}</p>
     <div class="row-btns">${demo ? '<button type="button" class="btn" data-act="demo-off">Exit demo</button><button type="button" class="btn ghost" data-act="demo-reset">Reset demo data</button>' : '<button type="button" class="btn ghost" data-act="demo-on">Try the demo</button>'}</div>`)}
-  ${fold('backup', 'Backup', 'Download, restore or erase your data', `
+  ${fold('backup', 'Backup', S().backup && S().backup.at && !demo ? `Last downloaded ${shortDate(S().backup.at)}` : 'Download, restore or erase your data', `
     <div class="row-btns">
       <button type="button" class="btn ghost" data-act="export">Download backup</button>
       <label class="btn ghost" style="margin:0;color:var(--ink)">Restore from backup<input type="file" id="importIn" accept="application/json,.json" hidden></label>
       <button type="button" class="btn danger" data-act="reset">Erase all data on this device</button>
     </div>
+    <p class="note">Home reminds you once a month. <b>The file isn't encrypted</b>, even with a passcode on, so keep it somewhere private.</p>
     <p class="note">Restoring merges the backup with what is already here.</p>
   `)}
 `;
@@ -1415,11 +1620,30 @@ function openPay(o) {
   $('pA').value = pd ? pd.a || '' : o.a || '';
   $('pB').value = pd ? pd.b || '' : o.b || '';
   $('pDelete').hidden = !pd;
+  const stub = pd || {}, had = hasNum(stub.stubMin) || hasNum(stub.gross) || hasNum(stub.tax);
+  $('pHours').value = hasNum(stub.stubMin) ? dec(stub.stubMin / 60) : ''; $('pGross').value = stub.gross ?? ''; $('pTax').value = stub.tax ?? '';
+  $('pStub').open = !!(o.stub || had); payStub();
   $('payDlg').showModal();
-  setTimeout(() => $('pAmount').focus(), 50);
+  setTimeout(() => $(o.stub ? 'pHours' : 'pAmount').focus(), 50);
 }
+const stubFields = () => { // what's typed in the pay stub part; blank boxes stay out
+  const m = $('pHours').value.trim() ? parseHours($('pHours').value) : null, n = id => $(id).value === '' ? null : cents(+$(id).value);
+  return { stubMin: m, gross: n('pGross'), tax: n('pTax') };
+};
+function stubProblem() {
+  const f = stubFields();
+  if ($('pHours').value.trim() && !f.stubMin) return 'Type the hours like 62.30 or 62h 18m.';
+  if (f.gross !== null && f.tax !== null && f.tax > f.gross) return 'Taxes can\'t be more than the pay before tax. Check the two boxes.';
+  return '';
+}
+function payStub() { // compares while you type
+  const j = payEdit && jobs().find(x => x.id === payEdit.jobId), bad = stubProblem(), r = j && !bad ? stubCheck(j, { a: $('pA').value, b: $('pB').value, ...stubFields() }) : null;
+  $('pCmp').textContent = bad || (r ? (r.ok ? '✓ ' : '') + r.text : ''); $('pCmp').classList.toggle('warn', !!bad || !!(r && !r.ok));
+}
+for (const id of ['pHours', 'pGross', 'pTax', 'pA', 'pB']) $(id).addEventListener('input', payStub);
 $('payForm').addEventListener('submit', e => {
   if (!e.submitter || e.submitter.value !== 'save') return;
+  if (stubProblem()) { e.preventDefault(); $('pStub').open = true; $('pCmp').scrollIntoView({ block: 'center' }); return; }
   const a = $('pA').value, b = $('pB').value;
   if ((a && !b) || (b && !a)) { e.preventDefault(); toast('Type both pay period dates, or leave both empty'); return; }
   if (a && b && a > b) { e.preventDefault(); toast('The period start must be before its end'); return; }
@@ -1431,7 +1655,7 @@ $('payDlg').addEventListener('close', () => {
   const j = jobs().find(x => x.id === payEdit.jobId);
   if (v === 'save' && j) {
     const old = payEdit.id ? data.paychecks.find(p => p.id === payEdit.id) : null;
-    const rec = { ...(old || {}), id: payEdit.id || uid(), jobId: j.id, amount: +$('pAmount').value || 0, date: $('pDate').value, a: $('pA').value, b: $('pB').value, updatedAt: Date.now() };
+    const rec = { ...(old || {}), id: payEdit.id || uid(), jobId: j.id, amount: +$('pAmount').value || 0, date: $('pDate').value, a: $('pA').value, b: $('pB').value, ...stubFields(), updatedAt: Date.now() };
     const i = data.paychecks.findIndex(p => p.id === rec.id);
     if (i >= 0) data.paychecks[i] = rec; else data.paychecks.push(rec);
     let msg = `Saved: paid ${money(rec.amount)} on ${fmtDate(rec.date)}`;
@@ -1446,13 +1670,39 @@ $('payDlg').addEventListener('close', () => {
       msg += `. Next payday: ${fmtDate(payday(j, periodFor(j, ymd(addDays(parse(rec.b), 1)))[1]))}`;
     }
     const isNew = !payEdit.id;
-    commit(); toast(msg); if (isNew) cashRain();
+    commit(); toast(msg); if (isNew) { cashRain(); askLeftover(j, rec); }
   } else if (v === 'delete' && payEdit.id) {
     const p = data.paychecks.find(x => x.id === payEdit.id), prev = { ...p };
     Object.assign(p, { deleted: true, updatedAt: Date.now() }); commit();
     toast('Paycheck deleted', () => { Object.assign(p, prev, { deleted: false, updatedAt: Date.now() }); commit(); });
   }
   payEdit = null;
+});
+/* ---------- payday: money left from the last paycheck ----------
+   A leftover is marked, so it never counts toward the savings planned from the new paycheck. */
+function askLeftover(j, rec) {
+  const main = budJob(), l = jobChecks(j);
+  if (!main || main.id !== j.id || l.length < 2 || l[l.length - 1].id !== rec.id) return; // only a newest check that follows another one
+  setTimeout(() => { if (!locked && !document.querySelector('dialog[open]')) openLeft(rec.amount); }, calm.matches ? 0 : 1600); // after the falling cash
+}
+function openLeft(amount) {
+  const gs = goalList().map(g => ({ g, done: goalSaved(g.id) >= (+g.target || 0) })).sort((x, y) => x.done - y.done);
+  $('lHint').textContent = `Think of what you had just before this ${money(amount)} came in. Leave out money you still need for bills.`;
+  $('lGoal').innerHTML = gs.map(({ g, done }) => `<option value="${esc(g.id)}">${esc(g.name)}${done ? ' (reached)' : ''}</option>`).join('') || `<option value="">Start a new goal: ${GOAL_IDEAS[0][0]}</option>`;
+  $('lAmount').value = ''; $('lMsg').textContent = '';
+  $('leftDlg').showModal(); setTimeout(() => $('lAmount').focus(), 50);
+}
+$('leftForm').addEventListener('submit', e => {
+  if (!e.submitter || e.submitter.value !== 'save') return;
+  if (!(+$('lAmount').value > 0)) { e.preventDefault(); $('lMsg').textContent = 'Enter an amount above 0, or press Nothing left.'; }
+});
+$('leftDlg').addEventListener('close', () => {
+  const v = $('leftDlg').returnValue; $('leftDlg').returnValue = ''; if (v !== 'save') return;
+  let g = data.goals.find(x => x.id === $('lGoal').value), made = null;
+  if (!g) { g = made = { id: uid(), createdAt: Date.now(), name: GOAL_IDEAS[0][0], target: GOAL_IDEAS[0][1], by: '', updatedAt: Date.now() }; data.goals.push(g); }
+  const before = goalSaved(g.id), d = Object.assign(addDeposit(g.id, +$('lAmount').value, today()), { left: true }), now = goalSaved(g.id), hit = before < g.target && now >= g.target;
+  commit(); if (hit) cashRain();
+  toast(hit ? `You reached your ${g.name} goal!` : `${money(d.amount)} added to ${g.name}. Move it in your bank's app too.`, () => { for (const x of [d, made]) if (x) Object.assign(x, { deleted: true, updatedAt: Date.now() }); commit(); });
 });
 let graceTouched = false; // until you pick a time to pay, it follows the category and autopay
 function openBill(id, preset) {
@@ -1601,7 +1851,7 @@ document.addEventListener('click', e => {
   if (act === 'paid') { e.stopPropagation(); markPaid(el.dataset.id, el); }
   else if (act === 'edit-shift') openShift(el.dataset.id);
   else if (act === 'pay-confirm') openPay({ jobId: el.dataset.job, a: el.dataset.a, b: el.dataset.b, pay: el.dataset.pay });
-  else if (act === 'pay-edit') openPay({ id: el.dataset.id });
+  else if (act === 'pay-edit') openPay({ id: el.dataset.id, stub: !!el.dataset.stub });
   else if (act === 'add-shift') openShift(null, el.dataset.date);
   else if (act === 'bud-open') { budView = 'cur'; go('budget'); }
   else if (act === 'bud-view') { budView = el.dataset.v; render(); }
@@ -1655,6 +1905,15 @@ document.addEventListener('click', e => {
   else if (act === 'sync-now') doSync();
   else if (act === 'sync-off') { if (confirm('Disconnect sync on this device? Your data stays here and in the Gist.')) { sync = {}; saveSync(); syncMsg = ''; setSyncUI(); render(); } }
   else if (act === 'export') exportData();
+  else if (act === 'backup-later') { S().backup = { ...S().backup, later: ymd(addDays(new Date(), 7)) }; touchSettings(); render(); toast("OK, I'll ask again in a week"); }
+  else if (act === 'cal-open') openCal();
+  else if (act === 'cal-get') getCal('new');
+  else if (act === 'cal-all') getCal('all');
+  else if (act === 'cal-other') getCal('other');
+  else if (act === 'cal-done') { calSave(); $('calDlg').close(); toast('Your calendar is up to date'); }
+  else if (act === 'cal-off') { delete S().calendar; touchSettings(); render(); $('calDlg').close(); toast('Reminders off here. Delete the events from your calendar to stop the alerts.'); }
+  else if (act === 'year-open') openYear(el.dataset.y);
+  else if (act === 'year-save') { saveFile(yearFile(el.dataset.y), `pay-summary-${el.dataset.y}.html`, 'text/html'); $('yearDlg').close(); toast('Summary downloaded'); }
   else if (act === 'lock-on') lockOn();
   else if (act === 'lock-off') lockOff();
   else if (act === 'lock-now') forgetKey().then(() => location.reload());
@@ -1695,12 +1954,16 @@ document.addEventListener('change', e => {
   } else if (t.id === 'importIn' && t.files[0]) importData(t.files[0]);
 });
 
-function exportData() {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+function saveFile(text, name, type) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = `paycheck-tracker-${today()}.json`;
+  a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function exportData() {
+  if (!demo) { S().backup = { at: today() }; touchSettings(); }
+  saveFile(JSON.stringify(data, null, 2), `paycheck-tracker-${today()}.json`, 'application/json');
+  render(); toast('Backup downloaded. It isn\'t encrypted, so keep it somewhere private.');
 }
 function importData(file) {
   file.text().then(txt => { data = merge(data, normalize(JSON.parse(txt))); commit(); toast('Backup restored'); })

@@ -11,3 +11,5 @@ paycheck-tracker-*.json
 node_modules/
 .DS_Store
 Thumbs.db
+*.ics
+pay-summary-*.html

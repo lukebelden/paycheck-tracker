@@ -8,7 +8,7 @@ files=$(git diff --cached --name-only --diff-filter=ACMR)
 # 1. Files that should never be committed
 for f in $files; do
   case "$f" in
-    .env|.env.*|*.pem|*.key|*.tgz|*.zip|paycheck-tracker-*.json|*backup*.json|.private-words)
+    .env|.env.*|*.pem|*.key|*.tgz|*.zip|paycheck-tracker-*.json|*backup*.json|*.ics|pay-summary-*.html|.private-words)
       echo "pre-commit: '$f' should not be committed (backup, archive, secret or private file)."; fail=1;;
   esac
 done
