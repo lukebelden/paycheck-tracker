@@ -493,3 +493,13 @@ select{appearance:none;-webkit-appearance:none;padding-right:34px;text-overflow:
 @media(max-width:640px){.item.todo:has(.nudge){flex-wrap:wrap}.item.todo:has(.nudge) .grow{flex:1 0 100%}}
 .steps{margin:12px 0 0;padding-left:22px}.steps li{margin-top:6px}
 #pStub{margin-top:16px}
+
+/* Safe to spend */
+.saferow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.saferow .grow{flex:1 1 180px}
+.saferow small{display:block;font-size:14px}
+.safeamt{display:block;font-size:34px;font-weight:800;line-height:1.15;letter-spacing:-.01em;color:var(--green);font-variant-numeric:tabular-nums}.safeamt.out{color:var(--red)}
+.safeask{display:block;font-size:18px;font-weight:800;line-height:1.25}
+.safecard .blines{padding:0}.safecard>.note{margin:10px 0 0}.planline{margin:0 0 10px}
+label.kbill{align-items:flex-start;padding:10px 12px}.kbill input{flex:none}.kbill b,.kbill small{display:block}.kbill b{font-weight:600}
+@media(min-width:900px){#tab-home>.safecard{order:2}}
+@media(min-width:1080px){#tab-home>.safecard{grid-column:1/-1}}

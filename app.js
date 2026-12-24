@@ -53,7 +53,8 @@ function defaults() {
     bills: [],
     paychecks: [], // paychecks you confirmed: {id, jobId, a, b (pay period), date (day paid), amount}
     goals: [], // savings goals: {id, name, target, by (optional date)}
-    deposits: [] // money put toward a goal: {id, goalId, date, amount (negative = took out), start (saved before the goal was added)}
+    deposits: [], // money put toward a goal: {id, goalId, date, amount (negative = took out), start (saved before the goal was added)}
+    bank: [] // optional, one record: {id: 'bank', on, amount, date and at (when it was typed), goalsHere, pending: ['billId|due'] (paid, but not out of the account yet)}
   };
 }
 // Budget rules. kind: save (set aside) | spend; how: pay (% of the paycheck) | pct (% of what's left after bills) | fixed ($ per paycheck).
@@ -113,7 +114,8 @@ function normalize(d) {
     bills: Array.isArray(d && d.bills) ? d.bills : [],
     paychecks: Array.isArray(d && d.paychecks) ? d.paychecks : [],
     goals: Array.isArray(d && d.goals) ? d.goals : [],
-    deposits: Array.isArray(d && d.deposits) ? d.deposits : []
+    deposits: Array.isArray(d && d.deposits) ? d.deposits : [],
+    bank: Array.isArray(d && d.bank) ? d.bank : []
   };
 }
 /* Demo mode: made-up data kept under its own storage key. It never syncs and never touches real data. */
@@ -152,7 +154,8 @@ function demoData() {
   const paychecks = [{ id: 'demo-check-1', jobId: a.id, a: pa, b: pb, date: ymd(addDays(parse(pb), 5)), amount: 812.4, stubMin: 3510, gross: 1009.13, tax: 196.73, updatedAt: now }];
   const goals = [{ id: 'demo-goal-1', name: 'Emergency fund', target: 500, by: '', createdAt: now - 1, updatedAt: now }, { id: 'demo-goal-2', name: 'Vacation', target: 800, by: d(150), createdAt: now, updatedAt: now }];
   const deposits = [{ id: 'demo-dep-1', goalId: 'demo-goal-1', date: d(-20), amount: 180, start: true, updatedAt: now }, { id: 'demo-dep-2', goalId: 'demo-goal-1', date: d(0), amount: 60, updatedAt: now }];
-  return { settings, shifts, bills, paychecks, goals, deposits };
+  const bank = [{ id: 'bank', on: true, amount: 905.2, date: d(0), at: now, goalsHere: true, pending: [], updatedAt: now }];
+  return { settings, shifts, bills, paychecks, goals, deposits, bank };
 }
 /* ---------- passcode lock: AES-256-GCM, key from the passcode with PBKDF2 (250,000 rounds) ----------
    The passcode itself is never stored. Real data on this device and the synced Gist copy are both encrypted. */
@@ -592,6 +595,95 @@ function budgetPlan(j, which) {
   return { ...p, hasCur: !!cur, rows, free, spend: cents(sum(rows.filter(r => r.kind !== 'save'), r => r.amount) + free), save: cents(sum(rows.filter(r => r.kind === 'save'), r => r.amount)), days: Math.max(1, daysUntil(p.to) - daysUntil(p.c.start)) };
 }
 
+/* ---------- safe to spend (optional): the bank balance you type in, minus what it still has to cover ----------
+   Only the amount is stored, never an account number or a login. The balance is a snapshot, so anything recorded
+   after it was typed is handled here: a bill marked paid still counts until the next update, and a new paycheck
+   isn't in the balance yet, so the app asks for a new one instead of guessing. */
+const bankRec = () => (data.bank || []).find(x => x.id === 'bank');
+const bankOn = () => { const b = bankRec(); return b && b.on && hasNum(b.amount) ? b : null; };
+const billKey = (b, due) => b.id + '|' + due;
+const afterBank = (k, date, at) => date > k.date || (date === k.date && (at || 0) > k.at);
+const ageText = d => { const n = -daysUntil(d); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
+function safePlan() {
+  const k = bankOn(); if (!k) return null;
+  const j = budJob(), known = j && schedKnown(j), to = known ? budgetChecks(j).end : ymd(addDays(new Date(), 14)), plan = known ? budgetPlan(j, 'cur') : null;
+  const out = []; // paid bills that are still in the typed balance
+  for (const b of live(data.bills)) for (const h of b.history || []) if (afterBank(k, h.date, h.at) || (k.pending || []).includes(billKey(b, h.due))) out.push({ name: b.name, amount: +h.amount || 0 });
+  const unpaid = billsDue('', to), gs = goalList();
+  const goals = k.goalsHere ? cents(sum(gs, g => Math.max(0, goalSaved(g.id))))
+    : cents(Math.max(0, sum(gs, g => sum(goalDeposits(g.id).filter(d => !d.start && afterBank(k, d.date, d.updatedAt)), d => +d.amount || 0)))); // moved to savings since the balance was typed
+  const due = cents(sum(unpaid, b => b.amount)), paid = cents(sum(out, b => b.amount)), hold = plan && plan.hasCur ? plan.hold : 0;
+  return { k, to, known, unpaid, out, due, paid, goals, hold, safe: cents(k.amount - due - paid - goals - hold),
+    payIn: live(data.paychecks).some(p => afterBank(k, p.date, p.at)), old: daysUntil(k.date) <= -7 };
+}
+const bankBtn = (text, ghost) => `<button type="button" class="btn small${ghost ? ' ghost' : ''}" data-act="bank-open">${text}</button>`;
+function safeTop(p) { // the amount, or a request for a new balance when a paycheck came in after the last one
+  if (p.payIn) return `<div class="saferow"><div class="grow"><b class="safeask">You got paid. What's your balance now?</b><small>The last one, ${money(p.k.amount)}, was from before your paycheck.</small></div>${bankBtn('Update balance')}</div>`;
+  const neg = p.safe < 0, typed = `${money(p.k.amount)} in your account, typed ${ageText(p.k.date)}`;
+  return `<div class="saferow"><div class="grow"><b class="safeamt${neg ? ' out' : ''}">${money(neg ? -p.safe : p.safe)}${neg ? ' short' : ''}</b>
+    <small>${neg ? `for what your account has to cover until ${fmtDate(p.to)}` : `until ${fmtDate(p.to)}`}</small>
+    <small${p.old ? ' class="due-soon"' : ''}>${typed}${p.old ? '. Time to update it' : ''}</small></div>${bankBtn('Update balance', !p.old)}</div>`;
+}
+function safeCard() { // Home, only when it's on
+  const p = safePlan(); if (!p) return '';
+  return `<section class="card safecard">${secHead('Safe to spend', 'budget', 'Budget')}${safeTop(p)}</section>`;
+}
+function safeSection() { // Budget: the whole sum, or an offer to turn it on
+  const p = safePlan();
+  if (!p) return `<section class="card calrem"><div class="grow"><h2>What's safe to spend?</h2><p class="note">Type in your bank balance and the app takes out upcoming bills and savings. No bank login.</p></div>${bankBtn('Set up')}</section>`;
+  const row = (name, sub, n) => `<li class="bline"><div><b>${name}</b><small>${sub}</small></div><span class="amt">${money(n)}</span></li>`, names = l => esc(listOf(l.map(b => b.name)));
+  const m = goalMoney();
+  return `<section class="card safecard"><h2>Safe to spend</h2>${safeTop(p)}${p.payIn ? '' : `
+    <ul class="blines">
+      ${row('Bank balance', `Typed ${fmtDate(p.k.date)}`, p.k.amount)}
+      ${row('Unpaid bills', p.unpaid.length ? `${names(p.unpaid)}, due by ${fmtDate(p.to)}` : `None due by ${fmtDate(p.to)}`, -p.due)}
+      ${p.paid ? row('Paid, but still in that balance', names(p.out), -p.paid) : ''}
+      ${p.hold ? row('Hold for the next bills', 'Your next paycheck looks too small for its bills', -p.hold) : ''}
+      ${p.goals ? row(p.k.goalsHere ? 'Savings goals' : 'Moved to savings since', p.k.goalsHere ? 'Kept in this account' : 'Not in that balance yet', -p.goals) : ''}
+    </ul>
+    ${m && m.left > 0 && p.safe > 0 ? `<p class="note">${money(m.left)} of this paycheck's savings isn't in a goal yet, so it's still part of this amount.</p>` : ''}`}
+    <p class="note"><b>Safe to spend</b> is what's really in your account, so it's the one to check before you buy something. It only knows about purchases once you update the balance. <b>Left to spend</b> is the plan for the whole paycheck and doesn't go down as you spend.</p></section>`;
+}
+function openBank() {
+  const k = bankRec() || {}, on = !!bankOn(), week = ymd(addDays(new Date(), -7)), soon = ymd(addDays(new Date(), 3)), rows = [];
+  for (const b of live(data.bills)) {
+    if (b.next && b.next <= soon) rows.push({ b, due: b.next, sub: `${dueText(b)}. Ticking it marks it paid` });
+    for (const h of b.history || []) { const wait = (k.pending || []).includes(billKey(b, h.due)); if (h.date >= week || (on && wait)) rows.push({ b, due: h.due, amount: h.amount, paid: true, out: !(on && wait), sub: `Marked paid ${shortDate(h.date)}` }); }
+  }
+  $('bankTitle').textContent = on ? 'Update your balance' : 'Set up safe to spend';
+  $('kAmount').value = ''; $('kAmount').placeholder = on ? (+k.amount).toFixed(2) : 'e.g. 500'; $('kMsg').textContent = '';
+  $('kGoals').value = k.goalsHere === false ? 'no' : 'yes';
+  $('kBills').innerHTML = rows.length ? `<h3 class="sub">Which of these have left your account?</h3><p class="note">Tick the ones already taken out of the balance you typed.</p>${rows.map(x => `<label class="check kbill"><input type="checkbox" data-id="${esc(x.b.id)}" data-due="${esc(x.due)}"${x.paid ? ' data-paid="1"' : ''}${x.out ? ' checked' : ''}><span><b>${esc(x.b.name)} · ${money(+(x.paid ? x.amount : x.b.amount) || 0)}</b><small>${x.sub}</small></span></label>`).join('')}` : '';
+  $('kOff').hidden = !on;
+  $('bankDlg').showModal(); setTimeout(() => $('kAmount').focus(), 50);
+}
+$('bankForm').addEventListener('submit', e => {
+  if (!e.submitter || e.submitter.value !== 'save') return;
+  if ($('kAmount').value === '') { e.preventDefault(); $('kMsg').textContent = 'Type the balance your bank shows.'; $('kAmount').focus(); }
+});
+$('bankDlg').addEventListener('close', () => {
+  const v = $('bankDlg').returnValue; $('bankDlg').returnValue = '';
+  if (v !== 'save' && v !== 'off') return;
+  const now = Date.now(), old = bankRec(), undo = [];
+  const put = rec => { data.bank = [...(data.bank || []).filter(x => x.id !== 'bank'), rec]; };
+  if (v === 'off') put({ id: 'bank', on: false, amount: null, goalsHere: old.goalsHere, updatedAt: now }); // the amount is forgotten too
+  else {
+    const pending = [];
+    $('kBills').querySelectorAll('input').forEach(f => {
+      const b = data.bills.find(x => x.id === f.dataset.id); if (!b) return;
+      if (f.dataset.paid) { if (!f.checked) pending.push(billKey(b, f.dataset.due)); }
+      else if (f.checked && b.next === f.dataset.due) { undo.push([b, { next: b.next, lastPaid: b.lastPaid, history: (b.history || []).slice() }]); payBill(b, now); }
+    });
+    put({ id: 'bank', on: true, amount: cents(+$('kAmount').value), date: today(), at: now, goalsHere: $('kGoals').value === 'yes', pending, updatedAt: now });
+  }
+  commit();
+  const p = safePlan();
+  toast(!p ? 'Safe to spend is off' : p.safe < 0 ? `You're ${money(-p.safe)} short until ${fmtDate(p.to)}` : `${money(p.safe)} is safe to spend`, () => {
+    for (const [b, was] of undo) Object.assign(b, was, { updatedAt: Date.now() });
+    put({ ...(old || { id: 'bank', on: false, amount: null }), updatedAt: Date.now() }); commit();
+  });
+});
+
 /* ---------- backup reminder: once a month, or a week after "Not now" ---------- */
 const BACKUP_FROM = 'pt-backup-from'; // the day this device started counting, for data that was never backed up
 let backupFrom = today();
@@ -802,7 +894,7 @@ function render() {
 }
 
 /* ---------- minus and plus buttons on number boxes (instead of the browser's tiny arrows) ---------- */
-const STEP = { setRate: .25, setHours: 1, setTax: .5, sHrs: .25, sMin: 5, gTarget: 10, gStart: 10, gmAmount: 5 }; // everything else moves by 1
+const STEP = { setRate: .25, setHours: 1, setTax: .5, sHrs: .25, sMin: 5, gTarget: 10, gStart: 10, gmAmount: 5, kAmount: 10 }; // everything else moves by 1
 function steppers(root) {
   root.querySelectorAll('input[type="number"]').forEach(f => {
     if (f.parentElement.classList.contains('step')) return;
@@ -1001,6 +1093,7 @@ function renderHome() {
   ${checks.length ? heroCheck(checks[0]) : `<div class="hero cash"><p class="lbl">Welcome</p><p class="big words">${J() ? `What does ${esc(J().name)} pay?` : 'Add your job'}</p>
     <p class="sub">${J() ? 'Enter your hourly rate' : 'Enter your workplace, hourly rate and usual hours'}, and your next paycheck shows up here.</p>
     <button type="button" class="btn small" data-act="${J() ? 'job-edit' : 'job-add'}">${J() ? 'Set my hourly rate' : 'Add a job'}</button>${J() || demo ? '' : ' <button type="button" class="btn small ghost" data-act="demo-on">Try the demo</button>'}</div>`}
+  ${safeCard()}
   ${budget}
 
   ${missing.length || late.length || stale || backup ? `<section class="card todocard"><h2>To do</h2><ul class="list">${late.map(({ j, c }) => `<li class="item plain todo"><div class="grow"><b>Did you get paid${many ? ' by ' + esc(j.name) : ''}?</b><small>${rangeLabel(j, c.pay)} · ≈ ${money(taxOn() ? c.net : c.gross)}</small></div>${confirmBtn(j, c)}</li>`).join('')}
@@ -1145,7 +1238,7 @@ function budgetCard() { // short version for Home
   const j = budJob(); if (!j || !schedKnown(j)) return '';
   const p = budgetPlan(j, 'cur'); if (!p.hasCur) return '';
   const est = p.c.paid && p.others.every(o => o.paid) ? '' : '≈ ', short = p.left < 0, pc = p.income > 0 && !short ? Math.round(p.spend / p.income * 100) : 0;
-  return `<section class="card leftcard">${secHead('Left to spend', 'budget', 'Budget')}
+  return `<section class="card leftcard">${secHead('Left to spend', 'budget', 'Budget')}${bankOn() ? '<p class="note planline">The plan for this whole paycheck. It doesn\'t go down as you spend.</p>' : ''}
     ${short ? `<p class="shortfall"><b>${est}${money(-p.left)} short</b>for bills due by ${fmtDate(p.to)}. Open Budget to see what can wait.</p>`
     : `<div class="leftrow">${ring([['spend', p.spend], ['rest', Math.max(0, p.income - p.spend)]], 'Left', est + money(p.spend))}
       <div class="leftinfo"><strong>${pc}%</strong><span>of the ${est}${money(p.income)} coming in</span>
@@ -1166,7 +1259,7 @@ function renderBudget() {
   <div class="row-btns"><button type="button" class="btn" data-act="rule-add">Add a rule</button></div>`);
   if (!j || !schedKnown(j)) {
     $('tab-budget').innerHTML = `<h2>Budget</h2><p class="empty">${j ? `The budget needs to know when ${esc(j.name)} pays you. Confirm your first paycheck and it fills in.` : 'Add your job first, so the budget knows your paychecks.'}
-      <button type="button" class="btn small" ${j ? `data-act="pay-confirm" data-job="${esc(j.id)}">I got paid` : 'data-act="job-add">Add a job'}</button></p>${goalsHtml()}${rulesHtml}`;
+      <button type="button" class="btn small" ${j ? `data-act="pay-confirm" data-job="${esc(j.id)}">I got paid` : 'data-act="job-add">Add a job'}</button></p>${safeSection()}${goalsHtml()}${rulesHtml}`;
     return;
   }
   const p = budgetPlan(j, budView);
@@ -1181,6 +1274,7 @@ function renderBudget() {
     <p class="big">${ap}${money(short ? -p.left : p.spend)}</p>
     <p>${short ? `Bills come to ${money(p.due)}, more than the ${money(p.income)} coming in.` : `About ${money(p.spend / p.days * 7)} a week · ${money(p.save)} to set aside`}</p>
   </div>
+  ${safeSection()}
   ${p.hasCur ? `<div class="seg">${[['cur', 'This paycheck'], ['next', 'Next paycheck']].map(([k, l]) => `<button type="button" class="${budView === k ? 'on' : ''}" aria-pressed="${budView === k}" data-act="bud-view" data-v="${k}">${l}</button>`).join('')}</div>` : ''}
   ${jobs().length > 1 ? `<label>Plan around paydays from <select id="budJob">${jobs().map(x => `<option value="${esc(x.id)}"${x.id === j.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>` : ''}
   ${short && wait.length ? `<p class="empty need-box">These can wait for the paycheck after this one: ${wait.map(b => `${esc(b.name)} (${money(b.amount)}, pay by ${fmtDate(b.by)})`).join(', ')}.</p>` : ''}
@@ -1518,6 +1612,10 @@ function renderSettings() {
       <p class="note">Tip: divide the total taxes on a recent pay stub by its gross pay.</p>` : ''}
     ${s.taxMode === 'or' || s.taxMode === 'fed' ? taxTable() : ''}
   `)}
+  ${fold('bank', 'Safe to spend', bankOn() ? 'On' : 'Off', `
+    <p>Type in your bank balance now and then, and the app shows how much you can spend after upcoming bills and savings. It never asks for an account number or a bank login.</p>
+    <div class="row-btns">${bankBtn(bankOn() ? 'Update or turn off' : 'Set up')}</div>
+  `)}
   ${fold('calendar', 'Calendar', `Week starts on ${DAYS_LONG[+s.weekStart] || 'Sunday'}`, `
     <label>Week starts on <select id="setWeek">${DAYS_LONG.map((d, i) => `<option value="${i}"${+s.weekStart === i ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
   `)}
@@ -1668,7 +1766,7 @@ $('payDlg').addEventListener('close', () => {
   const j = jobs().find(x => x.id === payEdit.jobId);
   if (v === 'save' && j) {
     const old = payEdit.id ? data.paychecks.find(p => p.id === payEdit.id) : null;
-    const rec = { ...(old || {}), id: payEdit.id || uid(), jobId: j.id, amount: +$('pAmount').value || 0, date: $('pDate').value, a: $('pA').value, b: $('pB').value, ...stubFields(), updatedAt: Date.now() };
+    const rec = { ...(old || { at: Date.now() }), id: payEdit.id || uid(), jobId: j.id, amount: +$('pAmount').value || 0, date: $('pDate').value, a: $('pA').value, b: $('pB').value, ...stubFields(), updatedAt: Date.now() };
     const i = data.paychecks.findIndex(p => p.id === rec.id);
     if (i >= 0) data.paychecks[i] = rec; else data.paychecks.push(rec);
     let msg = `Saved: paid ${money(rec.amount)} on ${fmtDate(rec.date)}`;
@@ -1828,13 +1926,14 @@ function copyLastWeek() { // copies last week's scheduled times into empty days 
   toast(added.length ? `Copied ${added.length} shift${added.length === 1 ? '' : 's'} from last week` : 'Those days already have shifts',
     added.length ? () => { for (const r of added) Object.assign(r, { deleted: true, updatedAt: Date.now() }); commit(); } : null);
 }
+function payBill(b, at) {
+  b.history = [{ date: today(), at, amount: +b.amount || 0, due: b.next }, ...(b.history || [])]; // all of it is kept: the History page shows it
+  b.lastPaid = today(); b.next = advance(b, b.next); b.updatedAt = at;
+}
 function markPaid(id, btn) {
   const b = data.bills.find(x => x.id === id); if (!b) return;
   const prev = { next: b.next, lastPaid: b.lastPaid, history: (b.history || []).slice() };
-  b.history = [{ date: today(), amount: +b.amount || 0, due: b.next }, ...(b.history || [])]; // all of it is kept: the History page shows it
-  b.lastPaid = today();
-  b.next = advance(b, b.next);
-  b.updatedAt = Date.now();
+  payBill(b, Date.now());
   const row = btn && btn.closest('li');
   if (row && !calm.matches) { // saved right away; the row shows a check and slides off before the list redraws
     persist(); queueSync();
@@ -1868,6 +1967,7 @@ document.addEventListener('click', e => {
   else if (act === 'add-shift') openShift(null, el.dataset.date);
   else if (act === 'bud-open') { budView = 'cur'; go('budget'); }
   else if (act === 'bud-view') { budView = el.dataset.v; render(); }
+  else if (act === 'bank-open') openBank();
   else if (act === 'goal-add') openGoal(null);
   else if (act === 'goal-idea') { const g = GOAL_IDEAS[+el.dataset.i]; openGoal(null, { name: g[0], target: g[1] }); }
   else if (act === 'goal-edit') openGoal(el.dataset.id);
@@ -2039,7 +2139,8 @@ function merge(a, b) {
     bills: mergeList(a.bills, b.bills),
     paychecks: mergeList(a.paychecks, b.paychecks),
     goals: mergeList(a.goals, b.goals),
-    deposits: mergeList(a.deposits, b.deposits)
+    deposits: mergeList(a.deposits, b.deposits),
+    bank: mergeList(a.bank, b.bank)
   };
 }
 async function doSync(force) {
