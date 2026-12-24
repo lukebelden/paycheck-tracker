@@ -72,7 +72,8 @@ New job and don't know your payday yet? Leave it. The card shows what you've ear
 
 **Reminders on your phone:** on the **Bills** tab, tap **Set up** under *Get reminded on your phone*. It makes a calendar file with repeating events for your bills and paydays. Each alerts you at 9 AM: bills the day before (or 3 days or a week) and on the day, paydays on the first day the check can land.
 
-- Do it on your phone. On an iPhone, tap **Save to Files**, open the file in the **Files** app, then tap **Add All**.
+- Do it on your phone. On an iPhone, tap **Send the file to myself**, pick **Mail** (or **Messages**), open it from that email or text, then tap **Add All**. Opening it from the Files app often shows the events with no way to add them.
+- Then check your Calendar app and tap **Yes, they're there**. Reminders only count as on after that.
 - The events repeat, and marking a bill paid doesn't change them. If you add, move or delete a bill, or your payday changes, Home says **Update your calendar reminders**, names the old events to delete, and gives you a file with only the new ones.
 - An iPhone calendar can't be updated by the app, so the old events stay until you delete them. A separate calendar just for bills makes that easy.
 
