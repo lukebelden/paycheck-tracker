@@ -484,3 +484,12 @@ select{appearance:none;-webkit-appearance:none;padding-right:34px;text-overflow:
 .lock-card label.remember{display:flex;justify-content:center;align-items:center;gap:10px;margin:0;font-size:16px}
 .lock-card label.remember input{width:22px;height:22px;min-height:22px;padding:0;border:0;letter-spacing:0;accent-color:var(--brand)}
 .lock-card .remember-note{margin:-10px 0 0;font-size:13px;color:var(--muted)}
+
+/* pay stub result, calendar reminders, year summary */
+.stubres{margin:8px 0 0;font-size:14px;font-weight:600;color:var(--green)}
+.stubres.warn{color:light-dark(#9a6500,#ffcf5c)}
+.calrem{display:flex;align-items:center;gap:14px}.calrem .grow{flex:1}.calrem h2{margin:0 0 2px;font-size:18px}.calrem .note{margin:0}.calrem .btn{flex:none}
+.nudge{display:flex;gap:8px}
+@media(max-width:640px){.item.todo:has(.nudge){flex-wrap:wrap}.item.todo:has(.nudge) .grow{flex:1 0 100%}}
+.steps{margin:12px 0 0;padding-left:22px}.steps li{margin-top:6px}
+#pStub{margin-top:16px}

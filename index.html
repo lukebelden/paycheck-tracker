@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=25">
+<link rel="stylesheet" href="style.css?v=26">
 </head>
 <body>
 <header class="top">
@@ -190,12 +190,53 @@
       <label>Period start <input type="date" id="pA"></label>
       <label>Period end <input type="date" id="pB"></label>
     </div>
+    <details class="fold" id="pStub"><summary><span><b>Check my pay stub</b><small>Optional. See if it matches your hours</small></span></summary><div class="fold-body">
+      <label>Hours on the stub <input type="text" id="pHours" inputmode="decimal" autocomplete="off" placeholder="e.g. 62.30 or 62h 18m"></label>
+      <div class="two">
+        <label>Pay before tax ($) <input type="number" id="pGross" min="0" step="any" inputmode="decimal"></label>
+        <label>Taxes taken out ($) <input type="number" id="pTax" min="0" step="any" inputmode="decimal"></label>
+      </div>
+      <p class="note">Use the amounts for this pay period, not the year-to-date ones. Fill in what you have.</p>
+      <p class="calc" id="pCmp" role="status"></p>
+    </div></details>
     <div class="actions">
       <button value="delete" id="pDelete" class="btn danger" formnovalidate>Delete</button>
       <span></span>
       <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
       <button value="save" class="btn">Save</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="leftDlg" aria-labelledby="leftTitle">
+  <form method="dialog" id="leftForm">
+    <h2 id="leftTitle">Anything left from your last paycheck?</h2>
+    <p class="note" id="lHint"></p>
+    <label>Amount left ($) <input type="number" id="lAmount" min="0" step="any" inputmode="decimal"></label>
+    <label>Put it toward <select id="lGoal"></select></label>
+    <p class="note">This only keeps track. It's added on top of what your new paycheck sets aside.</p>
+    <p class="calc warn" id="lMsg" role="alert"></p>
+    <div class="actions">
+      <span></span>
+      <button value="cancel" class="btn ghost" formnovalidate>Nothing left</button>
+      <button value="save" class="btn">Save it</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="calDlg" aria-labelledby="calTitle">
+  <form method="dialog">
+    <h2 id="calTitle">Calendar reminders</h2>
+    <div id="calBody"></div>
+    <div class="actions"><span></span><button value="cancel" class="btn ghost">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="yearDlg" aria-labelledby="yrTitle">
+  <form method="dialog">
+    <h2 id="yrTitle"></h2>
+    <div id="yrBody"></div>
+    <div class="actions"><span></span><button value="cancel" class="btn ghost">Close</button><button type="button" id="yrSave" class="btn" data-act="year-save">Download the file</button></div>
   </form>
 </dialog>
 
@@ -215,6 +256,6 @@
 </div>
 <div id="toast" role="status" hidden><span id="toastMsg"></span><button type="button" id="toastUndo">Undo</button></div>
 
-<script src="app.js?v=25"></script>
+<script src="app.js?v=26"></script>
 </body>
 </html>
