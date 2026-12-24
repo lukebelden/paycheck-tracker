@@ -43,6 +43,7 @@ Each shift has two parts:
 - **Overnight shifts:** enter the times as they are, for example 10:00 PM to 6:30 AM. The shift stays on the day it starts and shows "(next day)". If a shift comes out longer than 16 hours, the app warns you to check AM and PM.
 - **Same as last week** (in the shift form) copies the times from the same day last week. **Copy last week** (on the Schedule tab) copies the whole week into empty days. If there's nothing to copy, it tells you.
 - The hourly rate comes from the job in Settings, so you don't enter it for each shift.
+- **Unpaid break:** a 30-minute break doesn't count toward scheduled hours or estimated pay on shifts of 6 hours or more. In **Edit job** you can change that to every shift or no break. Actual hours are never changed, so type them without the break. This follows [Oregon's meal break rules](https://www.oregon.gov/boli/workers/pages/meals-and-breaks.aspx): the 10-minute rest breaks are paid, so they aren't taken out, and a meal break is unpaid only if you're off all duties. Shifts of 14 hours or more get a second meal break.
 
 3. Pay uses your actual time once you've entered it and your scheduled time until then. Past shifts without actual hours are flagged, and Home reminds you about them.
 
