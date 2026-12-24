@@ -271,10 +271,11 @@ const rateOf = s => (s.rate === undefined || s.rate === null || s.rate === '') ?
 const shiftPay = s => shiftHours(s) * rateOf(s);
 /* ---------- taxes (estimates, single filer, 2026 rates) ----------
    Sources: IRS 2026 inflation adjustments; SSA 2026 wage base; Oregon DOR 2026 withholding
-   formula (OR-W-4 / Pub 150-206-436); Oregon Employment Dept (Paid Leave Oregon). */
+   formula (OR-W-4 / Pub 150-206-436); Oregon Employment Dept (Paid Leave Oregon);
+   Oregon DCBS (Workers' Benefit Fund: 1.8 cents an hour, half paid by the worker). */
 const FED = { std: 16100, br: [[0, .10], [12400, .12], [50400, .22], [105700, .24], [201775, .32], [256225, .35], [640600, .37]] };
 const SS_BASE = 184500;
-const ORE = { std: 2910, credit: 263, creditMaxAgi: 100000, br: [[0, .0475], [4550, .0675], [11400, .0875], [125000, .099]], transit: .001, paidLeave: .006 };
+const ORE = { std: 2910, credit: 263, creditMaxAgi: 100000, br: [[0, .0475], [4550, .0675], [11400, .0875], [125000, .099]], transit: .001, paidLeave: .006, wbf: .009, addBelow: 50000 };
 function bracketTax(x, br) {
   let t = 0;
   for (let i = 0; i < br.length; i++) { const lo = br[i][0], hi = i + 1 < br.length ? br[i + 1][0] : Infinity; if (x > lo) t += (Math.min(x, hi) - lo) * br[i][1]; }
@@ -307,16 +308,16 @@ function rangeLabel(j, pay) {
   if (dx <= 0) return `Payday could be today, latest ${fmtDate(y)}`;
   return `Expected payday ${fmtDate(x)} – ${fmtDate(y)}`;
 }
-function checkNet(g, j) { // taxes worked out for one paycheck, the way withholding annualizes it
+function checkNet(g, j, hours) { // taxes worked out for one paycheck, the way withholding annualizes it
   const m = S().taxMode;
   if (m === 'flat') return g * (1 - Math.min(60, +S().taxPct || 0) / 100);
   if (m !== 'or' && m !== 'fed') return g;
   const n = PAYF[payF(j)].n;
-  return g - sum(taxLines(g * n), l => l[1]) / n;
+  return g - sum(taxLines(g * n, hours * n, true), l => l[1]) / n;
 }
 function paycheck(j, [a, b]) {
-  const ss = jobShifts(j).filter(s => s.date >= a && s.date <= b), g = sum(ss, shiftPay);
-  return { a, b, pay: payday(j, b), hours: sum(ss, shiftHours), gross: g, net: checkNet(g, j), count: ss.length, logged: ss.filter(hasActual).length };
+  const ss = jobShifts(j).filter(s => s.date >= a && s.date <= b), g = sum(ss, shiftPay), hours = sum(ss, shiftHours);
+  return { a, b, pay: payday(j, b), hours, gross: g, net: checkNet(g, j, hours), count: ss.length, logged: ss.filter(hasActual).length };
 }
 const prevPeriod = (j, p) => periodFor(j, ymd(addDays(parse(p[0]), -1)));
 function upcomingChecks(j) { // the next paycheck, and the period still being worked if that's a different one
@@ -334,8 +335,8 @@ const paidFor = (j, c) => { // the confirmed check for a pay period: same period
 const shortDate = s => fmtDate(s, { month: 'short', day: 'numeric' });
 function unpaidSoFar(j) { // shifts worked after the last confirmed paycheck's period
   const last = jobChecks(j).reduce((m, p) => { const e = p.b || ymd(addDays(parse(p.date), -(+j.payLag || 0))); return e > m ? e : m; }, ''); // no dates entered: guess from the pay day
-  const ss = jobShifts(j).filter(s => s.date > last && s.date <= today()), g = sum(ss, shiftPay);
-  return { hours: sum(ss, shiftHours), gross: g, net: checkNet(g, j), count: ss.length, logged: ss.filter(hasActual).length, from: ss.length ? ss.map(s => s.date).sort()[0] : '' };
+  const ss = jobShifts(j).filter(s => s.date > last && s.date <= today()), g = sum(ss, shiftPay), hours = sum(ss, shiftHours);
+  return { hours, gross: g, net: checkNet(g, j, hours), count: ss.length, logged: ss.filter(hasActual).length, from: ss.length ? ss.map(s => s.date).sort()[0] : '' };
 }
 // Take-home for a set of shifts: confirmed paychecks count as what you really got, the rest is estimated.
 function yearTakeHome(j, ss) {
@@ -433,13 +434,20 @@ function pastChecks(j) {
 }
 
 const annualGross = () => sum(jobs(), j => (+j.weeklyHours || 0) * (+j.rate || 0)) * 52;
-function taxLines(G) { // yearly amounts for yearly gross G
+const annualHours = () => sum(jobs(), j => +j.weeklyHours || 0) * 52;
+// Yearly amounts for yearly gross G. withheld = what paychecks take out; otherwise the tax for the year, as on a tax return.
+// They differ for Oregon: with 0 allowances on the OR-W-4 (the form's default), a paycheck gets no personal credit, and the
+// state's formula adds the credit amount on top for pay under $50,000 a year. Filing a return settles the difference.
+function taxLines(G, hours, withheld) {
   const fed = bracketTax(Math.max(0, G - FED.std), FED.br);
   const lines = [['Federal income tax', fed], ['Social Security (6.2%)', Math.min(G, SS_BASE) * .062], ['Medicare (1.45%)', G * .0145 + Math.max(0, G - 200000) * .009]];
   if (S().taxMode === 'or') {
     const lim = G < 125000 ? 8750 : G >= 145000 ? 0 : 8750 * (145000 - G) / 20000; // federal tax subtraction
-    const orTax = Math.max(0, bracketTax(Math.max(0, G - Math.min(fed, lim) - ORE.std), ORE.br) - (G <= ORE.creditMaxAgi ? ORE.credit : 0));
-    lines.push(['Oregon income tax', orTax], ['Oregon transit tax (0.1%)', G * ORE.transit], ['Paid Leave Oregon (0.6%)', Math.min(G, SS_BASE) * ORE.paidLeave]);
+    const base = bracketTax(Math.max(0, G - Math.min(fed, lim) - ORE.std), ORE.br);
+    const orTax = withheld ? (G > 0 ? base + (G < ORE.addBelow ? ORE.credit : 0) : 0)
+      : Math.max(0, base - (G <= ORE.creditMaxAgi ? ORE.credit : 0));
+    lines.push(['Oregon income tax', orTax], ['Oregon transit tax (0.1%)', G * ORE.transit], ['Paid Leave Oregon (0.6%)', Math.min(G, SS_BASE) * ORE.paidLeave],
+      ['Workers\' Benefit Fund (0.9¢ an hour)', hours * ORE.wbf]);
   }
   return lines;
 }
@@ -448,7 +456,7 @@ function taxRate() {
   if (m === 'flat') return Math.min(60, +S().taxPct || 0) / 100;
   if (m !== 'or' && m !== 'fed') return 0;
   const G = annualGross();
-  return G > 0 ? sum(taxLines(G), l => l[1]) / G : 0;
+  return G > 0 ? sum(taxLines(G, annualHours(), true), l => l[1]) / G : 0;
 }
 const taxOn = () => taxRate() > 0;
 const taxNote = () => `${(taxRate() * 100).toFixed(1)}% ${S().taxMode === 'or' ? 'Oregon est.' : S().taxMode === 'fed' ? 'federal est.' : 'est.'}`;
@@ -526,13 +534,14 @@ const lateDay = (j, c) => payRange(j, c.pay)[1]; // the last day a check could l
 const nextPeriod = (j, p) => periodFor(j, ymd(addDays(parse(p[1]), 1)));
 // Estimated check. Days to come in weeks with nothing on the schedule count as your usual hours.
 function estCheck(j, p) {
-  const c = paycheck(j, p), ss = jobShifts(j); let extra = 0;
+  const c = paycheck(j, p), ss = jobShifts(j); let extraH = 0;
   for (let a = p[0]; a <= p[1]; a = ymd(addDays(parse(a), 7))) {
     const end = ymd(addDays(parse(a), 6)), b = end < p[1] ? end : p[1];
     const from = a > today() ? a : today(); // a week already under way: only the days still to come
-    if (from <= b && !ss.some(s => s.date >= a && s.date <= b)) extra += (+j.weeklyHours || 0) * (+j.rate || 0) * (daysUntil(b) - daysUntil(from) + 1) / 7;
+    if (from <= b && !ss.some(s => s.date >= a && s.date <= b)) extraH += (+j.weeklyHours || 0) * (daysUntil(b) - daysUntil(from) + 1) / 7;
   }
-  return { ...c, amount: cents(checkNet(c.gross + extra, j)), usual: extra > 0 };
+  const extra = extraH * (+j.rate || 0);
+  return { ...c, amount: cents(checkNet(c.gross + extra, j, c.hours + extraH)), usual: extra > 0 };
 }
 // The check you're living on now (null before the first one), and the next one to come.
 function budgetChecks(j) {
@@ -1445,12 +1454,14 @@ $('ruleDlg').addEventListener('close', () => {
 function taxTable() {
   const G = annualGross();
   if (G <= 0) return '<p class="note">Add a job with an hourly rate and hours per week to see your tax estimate.</p>';
-  const lines = taxLines(G), total = sum(lines, l => l[1]), m = 12;
-  return `<p>On about ${money(G / m)} a month before tax (${money(G)} a year), you'd take home about <b class="inc">${money((G - total) / m)}</b> a month.</p>
+  const lines = taxLines(G, annualHours()), total = sum(lines, l => l[1]), m = 12;
+  const more = sum(taxLines(G, annualHours(), true), l => l[1]) - total; // taken out of paychecks beyond the year's tax
+  return `<p>On about ${money(G / m)} a month before tax (${money(G)} a year), ${more > 1 ? 'your tax for the year leaves' : 'you\'d take home'} about <b class="inc">${money((G - total) / m)}</b> a month.</p>
+    ${more > 1 ? `<p>Your paychecks add up to about <b>${money((G - total - more) / m)}</b> a month. Jobs usually take out about ${money(more / m)} a month more Oregon tax than you owe, and you normally get it back when you file your Oregon return.</p>` : ''}
     <table class="tax"><thead><tr><th>Tax</th><th>Per month</th><th>Per year</th></tr></thead><tbody>
     ${lines.map(([n, v]) => `<tr><td>${n}</td><td>${money(v / m)}</td><td>${money(v)}</td></tr>`).join('')}
     <tr class="tot"><td>Total, ${(total / G * 100).toFixed(1)}% of pay</td><td>${money(total / m)}</td><td>${money(total)}</td></tr></tbody></table>
-    <p class="note">An estimate for a single filer using 2026 rates and the standard deduction, based on your jobs' usual hours. Your real withholding depends on your W-4 and Oregon OR-W-4, and your refund or bill is settled when you file. Not tax advice.</p>`;
+    <p class="note">An estimate for a single filer using 2026 rates and the standard deduction, based on your jobs' usual hours. ${S().taxMode === 'or' ? 'Paycheck estimates assume 0 allowances on your Oregon OR-W-4. ' : ''}Your real withholding depends on your W-4${S().taxMode === 'or' ? ' and OR-W-4' : ''}, and your refund or bill is settled when you file. Not tax advice.</p>`;
 }
 /* ---------- history: finished things older than a set age, grouped by year, month and week ----------
    This only changes where things are shown. The records stay where they are, so totals and estimates don't change. */
