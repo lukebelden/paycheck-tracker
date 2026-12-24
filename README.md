@@ -123,7 +123,7 @@ Your data is saved in a **secret Gist** on your GitHub account, never in this re
 
 **Settings → Taxes → How to handle taxes**, then pick one:
 
-- **Estimate for Oregon (2026)**: federal income tax, Social Security, Medicare, Oregon income tax, the Oregon statewide transit tax (0.1%) and Paid Leave Oregon (0.6%). You get a monthly and yearly breakdown.
+- **Estimate for Oregon (2026)**: federal income tax, Social Security, Medicare, Oregon income tax, the Oregon statewide transit tax (0.1%), Paid Leave Oregon (0.6%) and the Workers' Benefit Fund (0.9¢ an hour). You get a monthly and yearly breakdown. Paycheck estimates use the state's withholding formula with 0 allowances on your OR-W-4, which usually takes out a little more than you owe. The breakdown shows the tax for the year, and filing settles the difference.
 - **Federal only**: for states with no income tax.
 - **Use my own percentage**: copy it from a pay stub (total taxes ÷ gross pay).
 - **Show pay before taxes**: no taxes taken out.
