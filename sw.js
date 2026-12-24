@@ -1,7 +1,7 @@
 // Offline support: serve the app from cache when there is no connection,
 // but always try the network first so updates show up right away.
-const CACHE = 'paycheck-v29';
-const FILES = ['./', 'index.html', 'style.css?v=29', 'app.js?v=29', 'manifest.webmanifest', 'icon.svg', 'cash.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+const CACHE = 'paycheck-v30';
+const FILES = ['./', 'index.html', 'style.css?v=30', 'app.js?v=30', 'manifest.webmanifest', 'icon.svg', 'cash.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));

@@ -75,20 +75,31 @@ const PRESETS = {
 const presetRules = k => PRESETS[k].rules.map(r => ({ ...r }));
 function newBudget() { return { jobId: null, rules: presetRules('50/30/20') }; }
 // A job template: pay rate, usual hours per week, and the usual week of scheduled shifts.
-// The default week is 4 days x 9:00-5:00 = 32 hours.
+// The default week is 4 days x 9:00-5:30 with a 30-minute unpaid break = 32 paid hours.
 function newJob(name) {
-  return { id: uid(), name: name || 'New job', rate: 0, weeklyHours: 32, payFreq: 'biweekly', periodEnd: '', payLag: 5, payEarly: 0, payLate: 0,
-    template: [1, 2, 3, 4].map(day => ({ day, start: '09:00', end: '17:00' })) };
+  return { id: uid(), name: name || 'New job', rate: 0, weeklyHours: 32, payFreq: 'biweekly', periodEnd: '', payLag: 5, payEarly: 0, payLate: 0, breakRule: '6h',
+    template: [1, 2, 3, 4].map(day => ({ day, start: '09:00', end: '17:30' })) };
 }
 // Each shift can have a schedule (start/end) and the actual time worked (minutes, set later).
 const spanMin = (a, b) => { if (!a || !b) return 0; let d = mins(b) - mins(a); if (d <= 0) d += 1440; return d; };
 const hasActual = x => x.minutes !== undefined && x.minutes !== null && x.minutes !== '';
-const schedMin = x => spanMin(x.start, x.end);
+// Each job's unpaid break comes out of scheduled time only. Actual time is used exactly as typed.
+// Meal breaks follow Oregon's chart: one from 6 hours, two from 14, three from 22. The 10-minute rest breaks are paid, so they don't count here.
+//   https://www.oregon.gov/boli/workers/pages/meals-and-breaks.aspx
+const BREAK_MIN = 30, BREAKS = { none: 'No unpaid break', '6h': 'On shifts of 6 hours or more', all: 'On every shift' };
+function breakFor(j, span) { // unpaid minutes in a scheduled shift this long
+  if (!j || span <= BREAK_MIN || (j.breakRule !== '6h' && j.breakRule !== 'all')) return 0;
+  const meals = span >= 22 * 60 ? 3 : span >= 14 * 60 ? 2 : span >= 6 * 60 || j.breakRule === 'all' ? 1 : 0;
+  return meals * BREAK_MIN;
+}
+const paidSpan = (j, a, b) => { const m = spanMin(a, b); return m - breakFor(j, m); };
+const shiftJob = x => jobs().find(j => j.id === x.jobId) || (jobs().length === 1 ? jobs()[0] : null); // with one job, shifts without a job count as its own
+const schedMin = x => paidSpan(shiftJob(x), x.start, x.end); // scheduled time that gets paid
 // Older data: v1 shifts had start/end and an unpaid break; turn the worked time into actual minutes.
 function cleanShift(x) {
   if (!x || x.breakMin === undefined) return x;
   const { breakMin, ...rest } = x;
-  return { ...rest, minutes: hasActual(x) ? +x.minutes : Math.max(0, schedMin(x) - (+breakMin || 0)) };
+  return { ...rest, minutes: hasActual(x) ? +x.minutes : Math.max(0, spanMin(x.start, x.end) - (+breakMin || 0)) };
 }
 function cleanTemplateRow(r) {
   if (r.start && r.end) return { day: +r.day, start: r.start, end: r.end };
@@ -105,7 +116,7 @@ function normalize(d) {
   for (const k of ['job', 'rate', 'weeklyHours', 'breakMin', 'template']) delete st[k];
   st.jobs = st.jobs.map(j => {
     const { breakMin, ...rest } = j;
-    return { payFreq: 'biweekly', periodEnd: '', payLag: 5, payEarly: 0, payLate: 0, ...rest, template: (j.template || []).map(cleanTemplateRow) };
+    return { payFreq: 'biweekly', periodEnd: '', payLag: 5, payEarly: 0, payLate: 0, breakRule: '6h', ...rest, template: (j.template || []).map(cleanTemplateRow) };
   });
   if (!(d && d.settings && TAX_MODES[d.settings.taxMode])) st.taxMode = +st.taxPct ? 'flat' : 'none'; // older data had only a percentage
   return {
@@ -125,9 +136,9 @@ const dataKey = () => demo ? DEMO_KEY : KEY;
 function demoData() {
   const t = new Date(), d = n => ymd(addDays(t, n)), now = Date.now();
   const mon = (() => { const x = new Date(t.getFullYear(), t.getMonth(), t.getDate()); return addDays(x, -((x.getDay() + 6) % 7)); })(); // runs before settings exist, so no weekOf()
-  const a = { id: 'demo-a', name: 'Burrito Barn', rate: 17.25, weeklyHours: 30, payFreq: 'biweekly', periodEnd: ymd(addDays(mon, -1)), payLag: 5,
+  const a = { id: 'demo-a', name: 'Burrito Barn', rate: 17.25, weeklyHours: 30, payFreq: 'biweekly', periodEnd: ymd(addDays(mon, -1)), payLag: 5, breakRule: '6h',
     template: [1, 3, 5].map(day => ({ day, start: '10:00', end: '20:00' })) };
-  const b = { id: 'demo-b', name: 'Weekend Delivery', rate: 15, weeklyHours: 8, payFreq: 'weekly', periodEnd: ymd(addDays(mon, -1)), payLag: 3,
+  const b = { id: 'demo-b', name: 'Weekend Delivery', rate: 15, weeklyHours: 8, payFreq: 'weekly', periodEnd: ymd(addDays(mon, -1)), payLag: 3, breakRule: '6h',
     template: [6, 0].map(day => ({ day, start: '12:00', end: '16:00' })) };
   const settings = { taxMode: 'or', taxPct: 0, weekStart: 1, jobs: [a, b], activeJob: a.id, updatedAt: now,
     budget: { jobId: a.id, rules: newBudget().rules } };
@@ -135,7 +146,7 @@ function demoData() {
   const ws = (() => { const x = new Date(t.getFullYear(), t.getMonth(), t.getDate()); return addDays(x, -((x.getDay() + 6) % 7)); })();
   for (let w = -4; w <= 1; w++) for (const job of [a, b]) for (const r of job.template) {
     const date = ymd(addDays(ws, w * 7 + (r.day + 6) % 7));
-    const worked = date < ymd(t) ? spanMin(r.start, r.end) + [-25, 0, 15, -10, 5][shifts.length % 5] : null; // past days have actual time
+    const worked = date < ymd(t) ? paidSpan(job, r.start, r.end) + [-25, 0, 15, -10, 5][shifts.length % 5] : null; // past days have actual time
     shifts.push({ id: `demo-${job.id}-${date}`, jobId: job.id, date, start: r.start, end: r.end, minutes: worked, rate: job.rate, note: '', updatedAt: now });
   }
   const bill = (name, amount, type, category, freq, next, autopay) => ({ id: 'demo-' + name.toLowerCase().replace(/\W+/g, '-'), name, amount, type, category, freq, next, day: parse(next).getDate(), autopay, note: '', updatedAt: now,
@@ -151,7 +162,7 @@ function demoData() {
     bill('Cloud storage', 29.99, 'subscription', 'Software', 'yearly', d(45), true)
   ];
   const pe = parse(a.periodEnd), pa = ymd(addDays(pe, -27)), pb = ymd(addDays(pe, -14));
-  const paychecks = [{ id: 'demo-check-1', jobId: a.id, a: pa, b: pb, date: ymd(addDays(parse(pb), 5)), amount: 812.4, stubMin: 3510, gross: 1009.13, tax: 196.73, updatedAt: now }];
+  const paychecks = [{ id: 'demo-check-1', jobId: a.id, a: pa, b: pb, date: ymd(addDays(parse(pb), 5)), amount: 770.74, stubMin: 3330, gross: 957.38, tax: 186.64, updatedAt: now }];
   const goals = [{ id: 'demo-goal-1', name: 'Emergency fund', target: 500, by: '', createdAt: now - 1, updatedAt: now }, { id: 'demo-goal-2', name: 'Vacation', target: 800, by: d(150), createdAt: now, updatedAt: now }];
   const deposits = [{ id: 'demo-dep-1', goalId: 'demo-goal-1', date: d(-20), amount: 180, start: true, updatedAt: now }, { id: 'demo-dep-2', goalId: 'demo-goal-1', date: d(0), amount: 60, updatedAt: now }];
   const bank = [{ id: 'bank', on: true, amount: 905.2, date: d(0), at: now, goalsHere: true, pending: [], updatedAt: now }];
@@ -911,7 +922,7 @@ function stepBy(btn) {
   const f = btn.parentElement.querySelector('input'), by = (STEP[f.id] || 1) * +btn.dataset.d;
   let v;
   if (f.value !== '') v = +f.value + by;
-  else if (f.id === 'sHrs' && $('sStart').value && $('sEnd').value) v = spanMin($('sStart').value, $('sEnd').value) / 60; // first tap: the scheduled hours
+  else if (f.id === 'sHrs' && $('sStart').value && $('sEnd').value) v = schedMin(dlgSched()) / 60; // first tap: the scheduled hours, minus the break
   else if (+f.placeholder > 0) v = +f.placeholder; // first tap: the estimate
   else v = Math.max(0, by);
   if (f.min !== '') v = Math.max(+f.min, v);
@@ -1566,7 +1577,7 @@ function renderJobs() {
 
 function renderSettings() {
   const s = S(), j = J(), tpl = j ? j.template || [] : [];
-  const tplHours = j ? sum(tpl, r => spanMin(r.start, r.end) / 60) : 0;
+  const tplHours = j ? sum(tpl, r => paidSpan(j, r.start, r.end) / 60) : 0;
   $('tab-settings').innerHTML = `
   <h2>Jobs</h2>
   ${jobs().length ? `<ul class="list">${jobs().map(x => `<li class="item" data-act="job-use" data-id="${esc(x.id)}" role="button" tabindex="0">
@@ -1582,6 +1593,8 @@ function renderSettings() {
       <label>Hours per week <input id="setHours" type="number" step="0.5" min="0" inputmode="decimal" value="${esc(j.weeklyHours)}"></label>
     </div>
     <p class="note">A new rate applies to new shifts. Shifts you already added keep the rate they were saved with.</p>
+    <label>Unpaid 30-minute break <select id="setBreak">${Object.entries(BREAKS).map(([k, l]) => `<option value="${k}"${j.breakRule === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    <p class="note">The break comes out of scheduled hours and estimated pay. In Oregon, a 30-minute meal break is required from 6 hours, and it's unpaid only if you're off all duties. The 10-minute rest breaks are paid. Actual hours you type are never changed, so enter them without the break, the way a timecard shows paid time.</p>
     <h3 class="sub">Pay schedule</h3>
     <label>How often you're paid <select id="setPayFreq">${Object.entries(PAYF).map(([k, f]) => `<option value="${k}"${payF(j) === k ? ' selected' : ''}>${f.label}</option>`).join('')}</select></label>
     ${payF(j) === 'weekly' || payF(j) === 'biweekly' ? `<label>Last day of a recent pay period <input id="setPeriodEnd" type="date" value="${esc(j.periodEnd || '')}"></label>` : ''}
@@ -1593,7 +1606,7 @@ function renderSettings() {
     <p class="note">If your check can land on any of a few days (say Monday to Wednesday), set these so the app shows a payday range. A check isn't marked "not confirmed yet" until the whole range has passed, and getting paid early or late doesn't move your later paydays.</p>
     <p class="note">Your pay stub shows the pay period dates and the pay date. ${j.periodEnd || !(payF(j) === 'weekly' || payF(j) === 'biweekly') ? `Your next payday: <b>${(() => { const c = upcomingChecks(j).find(c => c && !paidFor(j, c)) || upcomingChecks(j)[0], [x, y] = payRange(j, c.pay); return x === y ? fmtDate(x) : fmtDate(x) + ' – ' + fmtDate(y); })()}</b>.` : 'Not set yet. It sets itself when you confirm your first paycheck (press <b>I got paid</b> on Home), or type the last day of a pay period from a pay stub here.'}</p>
     <h3 class="sub">Usual week</h3>
-    <p class="note">"Fill usual week" adds these scheduled shifts for ${esc(j.name)}: ${fmtH(tplHours)} a week. You add the actual hours each day after you work.</p>
+    <p class="note">"Fill usual week" adds these scheduled shifts for ${esc(j.name)}: ${fmtH(tplHours)} a week${tpl.some(r => breakFor(j, spanMin(r.start, r.end))) ? ', not counting unpaid breaks' : ''}. You add the actual hours each day after you work.</p>
     <div id="tplRows">${tpl.map((r, i) => `<div class="trow">
       <label>Day <select data-tpl="${i}" data-k="day">${DAYS.map((d, k) => `<option value="${k}"${+r.day === k ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
       <label>Start <input type="time" data-tpl="${i}" data-k="start" value="${esc(r.start)}"></label>
@@ -1686,14 +1699,16 @@ const dlgActual = () => ($('sHrs').value === '' && $('sMin').value === '') ? nul
 let dlgRate = 0;
 const dlgJob = () => jobs().find(x => x.id === $('sJob').value) || null;
 const dlgMinutes = () => Math.max(0, Math.round((+$('sHrs').value || 0) * 60 + (+$('sMin').value || 0))); // hours may be decimal (7.70)
+const dlgSched = () => ({ jobId: $('sJob').value, start: $('sStart').value, end: $('sEnd').value });
 function shiftCalc() {
-  const s = { start: $('sStart').value, end: $('sEnd').value, minutes: dlgActual(), rate: dlgRate };
-  const sm = schedMin(s), long = sm > 16 * 60 || (hasActual(s) && s.minutes > 16 * 60);
+  const s = { ...dlgSched(), minutes: dlgActual(), rate: dlgRate };
+  const span = spanMin(s.start, s.end), sm = schedMin(s), long = span > 16 * 60 || (hasActual(s) && s.minutes > 16 * 60);
   $('sCalc').classList.toggle('warn', long);
-  if (long) { $('sCalc').textContent = `That's ${fmtH(Math.max(sm, hasActual(s) ? s.minutes : 0) / 60)}, which is a very long shift. Check AM and PM. An overnight shift is fine: put the end time on the next morning, for example 10 PM to 6:30 AM.`; return; }
+  if (long) { $('sCalc').textContent = `That's ${fmtH(Math.max(span, hasActual(s) ? s.minutes : 0) / 60)}, which is a very long shift. Check AM and PM. An overnight shift is fine: put the end time on the next morning, for example 10 PM to 6:30 AM.`; return; }
+  const brk = span > sm ? ` after ${span - sm}m of unpaid break` : '';
   $('sCalc').textContent = hasActual(s)
-    ? `${fmtHD(shiftHours(s))} worked · ${money(shiftPay(s))}${sm ? ` · scheduled ${fmtH(sm / 60)}${overnight(s) ? ', ends the next day' : ''}` : ''}`
-    : sm ? `${fmtH(sm / 60)} scheduled${overnight(s) ? ', ends the next day' : ''} · est. ${money(shiftPay(s))}. Add actual hours after you work.` : 'Enter scheduled times, actual hours, or both.';
+    ? `${fmtHD(shiftHours(s))} worked · ${money(shiftPay(s))}${sm ? ` · scheduled ${fmtH(sm / 60)}${brk}${overnight(s) ? ', ends the next day' : ''}` : ''}`
+    : sm ? `${fmtH(sm / 60)} scheduled${brk}${overnight(s) ? ', ends the next day' : ''} · est. ${money(shiftPay(s))}. Add actual hours after you work.` : 'Enter scheduled times, actual hours, or both.';
 }
 $('shiftDlg').addEventListener('close', () => {
   const v = $('shiftDlg').returnValue; $('shiftDlg').returnValue = '';
@@ -1868,7 +1883,7 @@ $('shiftForm').addEventListener('submit', e => {
   if (msg) { e.preventDefault(); $('sCalc').textContent = msg; }
 });
 $('sCopy').addEventListener('click', () => {
-  const m = spanMin($('sStart').value, $('sEnd').value); if (!m) return;
+  const m = schedMin(dlgSched()); if (!m) return;
   $('sHrs').value = Math.floor(m / 60); $('sMin').value = m % 60; shiftCalc();
 });
 $('sLastWeek').addEventListener('click', () => {
@@ -1879,9 +1894,10 @@ $('sLastWeek').addEventListener('click', () => {
   $('sStart').value = src.start; $('sEnd').value = src.end; shiftCalc();
 });
 for (const id of ['sStart', 'sEnd', 'sHrs', 'sMin']) $(id).addEventListener('input', shiftCalc);
-$('sJob').addEventListener('change', () => { // new shift: take the chosen job's rate and break
+$('sJob').addEventListener('change', () => { // new shift: take the chosen job's rate
   const job = jobs().find(x => x.id === $('sJob').value);
-  if (job && !editShiftId) { dlgRate = +job.rate || 0; shiftCalc(); }
+  if (job && !editShiftId) dlgRate = +job.rate || 0;
+  shiftCalc(); // the unpaid break depends on the job too
 });
 
 /* ---------- toast ---------- */
@@ -2049,7 +2065,7 @@ $('syncBtn').addEventListener('click', () => { if (sync.token) doSync(); else { 
 // settings fields save on change without re-rendering mid-typing
 document.addEventListener('change', e => {
   const t = e.target, s = S();
-  const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0], setPayFreq: ['payFreq', v => v], setPeriodEnd: ['periodEnd', v => v], setPayLag: ['payLag', v => Math.max(0, Math.min(31, Math.round(+v || 0)))], setPayEarly: ['payEarly', v => Math.max(0, Math.min(6, Math.round(+v || 0)))], setPayLate: ['payLate', v => Math.max(0, Math.min(6, Math.round(+v || 0)))] };
+  const jobMap = { setJob: ['name', v => v.trim() || 'My job'], setRate: ['rate', v => +v || 0], setHours: ['weeklyHours', v => +v || 0], setBreak: ['breakRule', v => v], setPayFreq: ['payFreq', v => v], setPeriodEnd: ['periodEnd', v => v], setPayLag: ['payLag', v => Math.max(0, Math.min(31, Math.round(+v || 0)))], setPayEarly: ['payEarly', v => Math.max(0, Math.min(6, Math.round(+v || 0)))], setPayLate: ['payLate', v => Math.max(0, Math.min(6, Math.round(+v || 0)))] };
   if (t.id === 'setTaxMode') { s.taxMode = t.value; touchSettings(); render(); return; }
   const map = { setTax: ['taxPct', v => Math.min(60, Math.max(0, +v || 0))], setWeek: ['weekStart', v => +v] };
   if (t.id === 'setHist') { s.historyDays = +t.value; touchSettings(); render(); }
