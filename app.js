@@ -674,17 +674,18 @@ function drawCal() {
   const d = calDiff(calRemind), wait = !demo && calWait(), n = calEvents(calRemind).length;
   const btn = (act, text, ghost) => `<button type="button" class="btn wide${ghost ? ' ghost' : ''}" data-act="${act}">${text}</button>`, btns = l => `<div class="row-btns">${l.filter(Boolean).join('')}</div>`;
   // An iPhone shows "Add All" when the file is opened from Mail or Messages. From the Files app it often shows only a preview.
-  const how = onIOS ? `<ol class="steps"><li>Tap ${wait ? '<b>Send it again</b>' : 'the green button'}, pick <b>Mail</b>, and send the file to yourself.</li><li>Open that email in the iPhone's <b>Mail</b> app and tap the file.</li><li>Tap <b>Add All</b>, then pick a calendar.</li></ol>
+  const how = onIOS ? `<ol class="steps"><li>Tap ${wait ? '<b>Send it again</b>' : 'the green button'}, pick <b>Mail</b>, and send the file to yourself.</li><li>Open that email in the iPhone's <b>Mail</b> app and tap the file.</li><li>Tap <b>Add All</b> and pick a calendar under <b>On My iPhone</b>.</li></ol>
+      <p class="note">Events saved there stay on this phone and don't show on your other devices. A calendar from an online account can remove them seconds after you add them.</p>
       <p class="note">Don't use the Mail app? Pick <b>Messages</b> and text it to yourself. Saving it to Files often shows the events with no way to add them.</p>`
     : onPhone ? '<ol class="steps"><li>Open the downloaded file with your calendar app.</li><li>Save the events.</li></ol>'
     : `<p class="empty need-box"><b>Do this on your phone.</b> Open this app there, go to <b>Bills</b> and tap <b>${wait ? 'Finish' : d ? 'Update' : 'Set up'}</b>. Alerts only show up where the events are.</p>
-      <p class="note">Or download the file here, email it to yourself, and open that email on your phone. On an iPhone, use the Mail app, tap the file, then tap <b>Add All</b>.</p>`;
+      <p class="note">Or download the file here, email it to yourself, and open that email on your phone. On an iPhone, use the Mail app, tap the file, then tap <b>Add All</b> and pick a calendar under <b>On My iPhone</b>.</p>`;
   const send = onIOS ? 'Send the file to myself' : 'Download the file', here = onIOS && !installed() && btn('cal-here', 'Open the file here instead', true), off = btn('cal-off', 'Stop using calendar reminders', true);
   const when = `<label>First alert for bills <select id="calWhen">${Object.entries(REMIND).map(([k, l]) => `<option value="${k}"${+k === calRemind ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     <p class="note">You also get one on the day itself, unless the bill is on autopay.</p>`;
   const drop = d && d.drop.length ? `<p class="empty need-box"><b>First, delete these from your calendar:</b> ${esc(d.drop.join(', '))}. Pick "Delete All Future Events" for each one.</p>` : '';
-  $('calBody').innerHTML = wait ? `<p><b>Do you see the events in your Calendar app?</b> Look for one like "${esc(Object.values(wait.items || {}).map(x => x.title)[0] || 'Rent due')}". The dots inside this app don't count.</p>
-      ${btns([btn('cal-yes', 'Yes, they\'re there')])}
+  $('calBody').innerHTML = wait ? `<p><b>Are the events in your Calendar app?</b> Wait a minute first, to be sure they stay. Look for one like "${esc(Object.values(wait.items || {}).map(x => x.title)[0] || 'Rent due')}". The dots inside this app don't count.</p>
+      ${btns([btn('cal-yes', 'Yes, they stayed')])}
       <h3 class="sub">If not, try again</h3>${drop}${how}${btns([btn('cal-get', onIOS ? 'Send it again' : 'Download it again', true), here, off])}`
     : !d ? `<p>Get an alert on your phone at 9 AM for ${n === 1 ? 'your 1 bill or payday' : `your ${n} bills and paydays`}. They repeat, so you add them once.</p>${when}${how}${btns([btn('cal-get', send, !onPhone), here])}`
     : d.same ? `<p>Your calendar has everything. You only need to come back here if a bill or payday changes.</p>${when}${btns([btn('cal-all', 'Get the whole file again', true), off])}`
