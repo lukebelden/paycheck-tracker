@@ -88,6 +88,10 @@ The **Budget** tab plans one paycheck at a time:
 
 Where the rules come from: [50/30/20 (Chase)](https://www.chase.com/personal/banking/education/budgeting-saving/50-20-30-budget-rule), [70/20/10 (NerdWallet)](https://www.nerdwallet.com/finance/learn/70-20-10-budget), [80/20 (SuperMoney)](https://www.supermoney.com/80-20-budget-rule).
 
+**Safe to spend (optional):** tap **Set up** on the Budget tab and type the available balance from your bank's app. The app takes out unpaid bills due by your next payday, money it says to hold for the next bills, and your savings goals if you keep them in the same account. What's left is safe to spend. It's off until you set it up, and it never asks for an account number or a bank login.
+
+The balance is only as fresh as the last time you typed it, so update it on payday and about once a week. A bill you mark paid stays taken out until your next update, when you can tick which ones have left your account. After you press **I got paid**, the app asks for a new balance.
+
 **Savings goals:** tap **+ Emergency fund** or **Add a goal**, then enter how much you want to save and, if you like, a date. After you move money to savings in your bank's app, tap **Add or take out money** to update the total. The list shows how much of this paycheck's savings is still to put away.
 
 Once you press **I got paid**, the budget uses your real take-home. Until then it uses the estimate, marked with ≈. Weeks with nothing on your schedule yet count as your usual hours. The app only does the math: it doesn't move money or track purchases.
@@ -155,7 +159,7 @@ Tap **Try the demo** where you sign in: on the passcode screen, on the welcome s
 | **Schedule** | A **Week** / **Month** switch. Week lists each day with the hours and pay you logged. Month is a full calendar of shifts, bills due and paydays: tap a day to see its shifts or add one |
 | **Jobs** (button at the top on phones, sidebar on computers) | A tab for each job: its schedule, total time worked, pay earned and more |
 | **Bills** | All bills and subscriptions by due date, monthly and yearly totals, spending by category |
-| **Budget** | Each paycheck split into bills, saving and spending, and the rules that split it |
+| **Budget** | Each paycheck split into bills, saving and spending, what's safe to spend from your bank balance, and the rules that split it |
 | **History** | Finished shifts, paychecks, paid bills and savings moves older than a week, by year, month and week |
 | **Settings** (sliders button, top right) | Jobs, taxes (take-home estimate), first day of the week, when things move to History, sync, passcode and demo, backup and restore |
 

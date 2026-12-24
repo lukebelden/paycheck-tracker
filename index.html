@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=28">
+<link rel="stylesheet" href="style.css?v=29">
 </head>
 <body>
 <header class="top">
@@ -156,6 +156,23 @@
   </form>
 </dialog>
 
+<dialog id="bankDlg" aria-labelledby="bankTitle">
+  <form method="dialog" id="bankForm">
+    <h2 id="bankTitle">Your bank balance</h2>
+    <label>Available balance ($) <input type="number" id="kAmount" step="any" inputmode="decimal"></label>
+    <p class="note">Copy the "available" amount from your bank's app. Type only the amount, never an account number or password.</p>
+    <p class="calc warn" id="kMsg" role="alert"></p>
+    <label>Is the money in your savings goals in this account? <select id="kGoals"><option value="yes">Yes, take it out of what I can spend</option><option value="no">No, it's somewhere else</option></select></label>
+    <div id="kBills"></div>
+    <div class="actions">
+      <button value="off" id="kOff" class="btn danger" formnovalidate>Turn off</button>
+      <span></span>
+      <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
+      <button value="save" class="btn">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="ruleDlg">
   <form method="dialog" id="ruleForm">
     <h2 id="ruleTitle">Add a rule</h2>
@@ -256,6 +273,6 @@
 </div>
 <div id="toast" role="status" hidden><span id="toastMsg"></span><button type="button" id="toastUndo">Undo</button></div>
 
-<script src="app.js?v=28"></script>
+<script src="app.js?v=29"></script>
 </body>
 </html>
