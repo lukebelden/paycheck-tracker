@@ -604,10 +604,12 @@ function backupDue() {
 
 /* ---------- calendar reminders ----------
    The site has no server, so it can't send notifications. Instead it makes a calendar file (.ics) with repeating
-   events and alerts for bills and paydays. An iPhone ignores a changed event that has the same UID, so the UID holds
-   a fingerprint of the event: unchanged ones never double up, and a changed one comes in as new. The app remembers
-   what it put in the file, and says which old events to delete. */
-const REMIND = { 1: 'The day before', 3: '3 days before', 7: 'A week before' };
+   events and an alert for each bill and payday. The app remembers what it put in the file (a fingerprint per event), so
+   it can say what changed and which old events to delete.
+   Online calendars (iCloud, Outlook, Google) can drop events they don't accept moments after they're added, so the file
+   stays plain: no METHOD line, one alert per event, one day in each repeat rule, and new event IDs every time, because
+   a calendar may refuse an ID it has seen and deleted before. */
+const REMIND = { 0: 'On the day', 1: 'The day before', 3: '3 days before', 7: 'A week before' };
 // calendar: what you confirmed is in your calendar. calTry: a file that was sent, but not confirmed yet.
 const calOn = () => S().calendar && S().calendar.ok ? S().calendar : null;
 const calWait = () => S().calTry || (S().calendar && !S().calendar.ok ? S().calendar : null); // the first version saved without asking
@@ -620,17 +622,22 @@ const icsLine = l => { // lines are at most 75 bytes, then carry on after a spac
   for (const c of l) { const w = new TextEncoder().encode(c).length; if (n + w > 74) { out += '\r\n '; n = 1; } out += c; n += w; }
   return out;
 };
-function repeatRule(freq, day) { // day: day of the month. Short months use their last day, like the app does
-  if (freq === 'weekly' || freq === 'biweekly') return `FREQ=WEEKLY;INTERVAL=${freq === 'weekly' ? 1 : 2}`;
-  const days = day > 28 ? [28, 29, 30, 31].filter(d => d <= day).join(',') + ';BYSETPOS=-1' : day;
-  return `FREQ=MONTHLY;INTERVAL=${freq === 'monthly' ? 1 : freq === 'quarterly' ? 3 : 12};BYMONTHDAY=${days}`;
+function billParts(b) { // the repeating events for a bill: [{a, b: first and last day, rule}]
+  const day = b.day || parse(b.next).getDate(), at = (d, rule) => ({ a: d, b: d, rule }), n = { monthly: 1, quarterly: 3 }[b.freq];
+  if (b.freq === 'weekly' || b.freq === 'biweekly') return [at(b.next, `FREQ=WEEKLY;INTERVAL=${b.freq === 'weekly' ? 1 : 2}`)];
+  if (!n) return [at(b.next, day === 29 && b.next.slice(5, 7) === '02' ? 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1' : 'FREQ=YEARLY')];
+  if (day <= 28 || day === 31) return [at(b.next, `FREQ=MONTHLY;INTERVAL=${n};BYMONTHDAY=${day === 31 ? -1 : day}`)];
+  let main = b.next, feb = ''; // the 29th or 30th: February gets its own yearly event on its last day
+  for (let d = b.next, i = 0; i < 12; d = advance(b, d), i++) if (d.slice(5, 7) === '02') { feb = d; break; }
+  if (main === feb) main = advance(b, main);
+  return [at(main, `FREQ=MONTHLY;INTERVAL=${n};BYMONTHDAY=${day}`), ...(feb ? [at(feb, 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1')] : [])];
 }
-function calEvents(remind = remindDays()) { // one entry per bill and job: {key, title, v (fingerprint), on: [[first day, last day]], rule, note, alerts}
-  const out = [], before = remind === 1 ? '-PT15H' : `-P${remind - 1}DT15H`, morning = 'PT9H'; // 9 AM that many days before, and 9 AM on the day
+function calEvents(remind = remindDays()) { // one entry per bill and job: {key, title, v (fingerprint), parts, dated (no repeat rule), note, alert}
+  const out = [], morning = 'PT9H', before = remind === 0 ? morning : remind === 1 ? '-PT15H' : `-P${remind - 1}DT15H`; // 9 AM, that many days before
   for (const b of live(data.bills)) {
     const day = b.day || parse(b.next).getDate(), wk = { weekly: 7, biweekly: 14 }[b.freq], mo = { quarterly: 3, monthly: 1 }[b.freq] || 12, g = graceOf(b);
     const title = `${b.name} ${b.autopay ? 'autopay' : 'due'}`, phase = wk ? dayNo(b.next) % wk : [day, (+b.next.slice(0, 4) * 12 + +b.next.slice(5, 7)) % mo];
-    out.push({ key: 'bill-' + b.id, title, v: finger([title, b.freq, phase, g, remind]), on: [[b.next, b.next]], rule: repeatRule(b.freq, day), alerts: b.autopay ? [before] : [before, morning],
+    out.push({ key: 'bill-' + b.id, title, v: finger([title, b.freq, phase, g, remind]), parts: billParts(b), alert: before,
       note: `${money(+b.amount || 0)} when this was added.\n${b.autopay ? 'Make sure the money is in your account.' : (g === '0' ? 'Pay by this day.' : g === 'next' ? 'You can pay until the next due date.' : `You have ${g} days after this to pay.`) + ' Already paid? Ignore this one.'}` });
   }
   for (const j of jobs()) {
@@ -639,27 +646,26 @@ function calEvents(remind = remindDays()) { // one entry per bill and job: {key,
     let p = periodFor(j, ymd(addDays(new Date(), -45)));
     for (let i = 0; i < 40 && on.length < (len ? 1 : PAYF[f].n); i++, p = nextPeriod(j, p)) { const pay = payday(j, p[1]), r = payRange(j, pay); if (r[1] >= today() && !paidFor(j, { b: p[1], pay })) on.push(r); }
     if (!on.length) continue;
-    out.push({ key: 'pay-' + j.id, title: `Payday: ${j.name}`, v: finger([j.name, f, len ? dayNo(on[0][0]) % len : +j.payLag || 0, +j.payEarly || 0, +j.payLate || 0]), on, rule: len ? repeatRule(f) : '', alerts: [morning],
+    out.push({ key: 'pay-' + j.id, title: `Payday: ${j.name}`, v: finger([j.name, f, len ? dayNo(on[0][0]) % len : +j.payLag || 0, +j.payEarly || 0, +j.payLate || 0]), parts: on.map(([a, b]) => ({ a, b, rule: len ? `FREQ=WEEKLY;INTERVAL=${len / 7}` : '' })), dated: !len, alert: morning,
       note: `${on[0][0] === on[0][1] ? 'Your check is expected today.' : 'Your check can land on any of these days.'} When it comes, open Paycheck Tracker and press I got paid.` });
   }
   return out;
 }
 function icsFile(events) {
   const day = d => d.replace(/-/g, ''), stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Paycheck Tracker//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Bills and paydays'];
-  for (const e of events) for (const [a, b] of e.on) {
-    lines.push('BEGIN:VEVENT', `UID:${e.key}-${e.v}${e.rule ? '' : '-' + day(a)}@paycheck-tracker`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${day(a)}`, `DTEND;VALUE=DATE:${day(ymd(addDays(parse(b), 1)))}`);
-    if (e.rule) lines.push('RRULE:' + e.rule);
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Paycheck Tracker//EN', 'CALSCALE:GREGORIAN'];
+  for (const e of events) for (const { a, b, rule } of e.parts) {
+    lines.push('BEGIN:VEVENT', `UID:${crypto.randomUUID().toUpperCase()}`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${day(a)}`, `DTEND;VALUE=DATE:${day(ymd(addDays(parse(b), 1)))}`);
+    if (rule) lines.push('RRULE:' + rule);
     lines.push('SUMMARY:' + icsText(e.title), 'DESCRIPTION:' + icsText(e.note), 'TRANSP:TRANSPARENT');
-    for (const t of e.alerts) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsText(e.title), 'TRIGGER:' + t, 'END:VALARM');
-    lines.push('END:VEVENT');
+    lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsText(e.title), 'TRIGGER:' + e.alert, 'END:VALARM', 'END:VEVENT');
   }
   return [...lines, 'END:VCALENDAR', ''].map(icsLine).join('\r\n');
 }
 function calDiff(remind) { // null until you've said they're in your calendar; then what's new or changed, and which old events to delete
   const c = calOn(); if (!c || !c.items) return null;
   const now = calEvents(remind), keys = new Set(now.map(e => e.key)), ended = !!c.until && c.until < ymd(addDays(new Date(), 30));
-  const add = now.filter(e => !c.items[e.key] || c.items[e.key].v !== e.v || (ended && !e.rule));
+  const add = now.filter(e => !c.items[e.key] || c.items[e.key].v !== e.v || (ended && e.dated));
   const drop = Object.entries(c.items).filter(([k, x]) => !keys.has(k) || now.some(e => e.key === k && e.v !== x.v)).map(([, x]) => x.title);
   return add.length || drop.length ? { add, drop } : { add, drop, same: true };
 }
@@ -674,24 +680,24 @@ function drawCal() {
   const d = calDiff(calRemind), wait = !demo && calWait(), n = calEvents(calRemind).length;
   const btn = (act, text, ghost) => `<button type="button" class="btn wide${ghost ? ' ghost' : ''}" data-act="${act}">${text}</button>`, btns = l => `<div class="row-btns">${l.filter(Boolean).join('')}</div>`;
   // An iPhone shows "Add All" when the file is opened from Mail or Messages. From the Files app it often shows only a preview.
-  const how = onIOS ? `<ol class="steps"><li>Tap ${wait ? '<b>Send it again</b>' : 'the green button'}, pick <b>Mail</b>, and send the file to yourself.</li><li>Open that email in the iPhone's <b>Mail</b> app and tap the file.</li><li>Tap <b>Add All</b>, then pick a calendar.</li></ol>
+  const how = onIOS ? `<ol class="steps"><li>Tap ${wait ? '<b>Send it again</b>' : 'the green button'}, pick <b>Mail</b>, and send the file to yourself.</li><li>Open that email in the iPhone's <b>Mail</b> app and tap the file.</li><li>Tap <b>Add All</b> and pick a calendar under <b>On My iPhone</b>, or under <b>iCloud</b> if that isn't listed.</li></ol>
+      <p class="note">If the events show up and then vanish, that calendar's online account probably turned them down. Pick a different one.</p>
       <p class="note">Don't use the Mail app? Pick <b>Messages</b> and text it to yourself. Saving it to Files often shows the events with no way to add them.</p>`
     : onPhone ? '<ol class="steps"><li>Open the downloaded file with your calendar app.</li><li>Save the events.</li></ol>'
     : `<p class="empty need-box"><b>Do this on your phone.</b> Open this app there, go to <b>Bills</b> and tap <b>${wait ? 'Finish' : d ? 'Update' : 'Set up'}</b>. Alerts only show up where the events are.</p>
       <p class="note">Or download the file here, email it to yourself, and open that email on your phone. On an iPhone, use the Mail app, tap the file, then tap <b>Add All</b>.</p>`;
   const send = onIOS ? 'Send the file to myself' : 'Download the file', here = onIOS && !installed() && btn('cal-here', 'Open the file here instead', true), off = btn('cal-off', 'Stop using calendar reminders', true);
-  const when = `<label>First alert for bills <select id="calWhen">${Object.entries(REMIND).map(([k, l]) => `<option value="${k}"${+k === calRemind ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
-    <p class="note">You also get one on the day itself, unless the bill is on autopay.</p>`;
+  const when = `<label>Alert for bills <select id="calWhen">${Object.entries(REMIND).map(([k, l]) => `<option value="${k}"${+k === calRemind ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`;
   const drop = d && d.drop.length ? `<p class="empty need-box"><b>First, delete these from your calendar:</b> ${esc(d.drop.join(', '))}. Pick "Delete All Future Events" for each one.</p>` : '';
-  $('calBody').innerHTML = wait ? `<p><b>Do you see the events in your Calendar app?</b> Look for one like "${esc(Object.values(wait.items || {}).map(x => x.title)[0] || 'Rent due')}". The dots inside this app don't count.</p>
-      ${btns([btn('cal-yes', 'Yes, they\'re there')])}
+  $('calBody').innerHTML = wait ? `<p><b>Are the events in your Calendar app?</b> Wait a minute first, because they can show up and then vanish. Look for one like "${esc(Object.values(wait.items || {}).map(x => x.title)[0] || 'Rent due')}". The dots inside this app don't count.</p>
+      ${btns([btn('cal-yes', 'Yes, they stayed')])}
       <h3 class="sub">If not, try again</h3>${drop}${how}${btns([btn('cal-get', onIOS ? 'Send it again' : 'Download it again', true), here, off])}`
     : !d ? `<p>Get an alert on your phone at 9 AM for ${n === 1 ? 'your 1 bill or payday' : `your ${n} bills and paydays`}. They repeat, so you add them once.</p>${when}${how}${btns([btn('cal-get', send, !onPhone), here])}`
-    : d.same ? `<p>Your calendar has everything. You only need to come back here if a bill or payday changes.</p>${when}${btns([btn('cal-all', 'Get the whole file again', true), off])}`
+    : d.same ? `<p>Your calendar has everything. You only need to come back here if a bill or payday changes, or if the events disappear.</p>${when}${btns([btn('cal-all', 'They\'re gone, add them again', true), off])}`
     : `<p>Some things changed since you added them.</p>${when}${drop}${d.add.length ? how : ''}${btns([d.add.length ? btn('cal-get', send, !onPhone) : btn('cal-done', 'I deleted them'), d.add.length && here, off])}`;
 }
 const calHold = () => { // what the calendar holds once the file is added
-  const all = calEvents(calRemind), dated = all.filter(e => !e.rule).map(e => e.on[e.on.length - 1][0]).sort();
+  const all = calEvents(calRemind), dated = all.filter(e => e.dated).map(e => e.parts[e.parts.length - 1].a).sort();
   return { at: today(), remind: calRemind, until: dated[0] || '', items: Object.fromEntries(all.map(e => [e.key, { v: e.v, title: e.title }])) };
 };
 function calConfirm(c) { // only now do reminders count as on
