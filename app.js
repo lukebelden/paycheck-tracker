@@ -608,7 +608,10 @@ function backupDue() {
    a fingerprint of the event: unchanged ones never double up, and a changed one comes in as new. The app remembers
    what it put in the file, and says which old events to delete. */
 const REMIND = { 1: 'The day before', 3: '3 days before', 7: 'A week before' };
-const remindDays = () => S().calendar && REMIND[S().calendar.remind] ? +S().calendar.remind : 1;
+// calendar: what you confirmed is in your calendar. calTry: a file that was sent, but not confirmed yet.
+const calOn = () => S().calendar && S().calendar.ok ? S().calendar : null;
+const calWait = () => S().calTry || (S().calendar && !S().calendar.ok ? S().calendar : null); // the first version saved without asking
+const remindDays = () => { const c = calWait() || calOn(); return c && REMIND[c.remind] ? +c.remind : 1; };
 const dayNo = d => Math.round(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8)) / 864e5);
 const finger = x => { let h = 5381; for (const c of JSON.stringify(x)) h = (h * 33 ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
 const icsText = t => String(t).replace(/[\\;,]/g, '\\$&').replace(/\r?\n/g, '\\n');
@@ -653,8 +656,8 @@ function icsFile(events) {
   }
   return [...lines, 'END:VCALENDAR', ''].map(icsLine).join('\r\n');
 }
-function calDiff(remind) { // null until you've added them; then what's new or changed, and which old events to delete
-  const c = S().calendar; if (!c || !c.items) return null;
+function calDiff(remind) { // null until you've said they're in your calendar; then what's new or changed, and which old events to delete
+  const c = calOn(); if (!c || !c.items) return null;
   const now = calEvents(remind), keys = new Set(now.map(e => e.key)), ended = !!c.until && c.until < ymd(addDays(new Date(), 30));
   const add = now.filter(e => !c.items[e.key] || c.items[e.key].v !== e.v || (ended && !e.rule));
   const drop = Object.entries(c.items).filter(([k, x]) => !keys.has(k) || now.some(e => e.key === k && e.v !== x.v)).map(([, x]) => x.title);
@@ -664,46 +667,55 @@ const calStale = () => { const d = !demo && !locked && calDiff(); return d && !d
 const listOf = (l, n = 3) => l.slice(0, n).join(', ') + (l.length > n ? ` and ${l.length - n} more` : '');
 const onIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const installed = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-let calRemind = 1, calSent = false;
-function openCal() { calRemind = remindDays(); calSent = false; drawCal(); $('calDlg').showModal(); }
+const onPhone = onIOS || /Android/.test(navigator.userAgent);
+let calRemind = 1;
+function openCal() { calRemind = remindDays(); drawCal(); $('calDlg').showModal(); }
 function drawCal() {
-  const d = calDiff(calRemind), all = calEvents(calRemind), first = !d;
-  const btn = (act, text, ghost) => `<button type="button" class="btn wide${ghost ? ' ghost' : ''}" data-act="${act}">${text}</button>`;
-  const how = onIOS ? `<ol class="steps">${installed() ? '<li>In the menu that opens, tap <b>Save to Files</b>, then open the <b>Files</b> app and tap the file.</li>' : '<li>If a list of events doesn\'t open by itself, open the file from your downloads.</li>'}<li>Tap <b>Add All</b> and pick a calendar. A separate one named "Bills" is easiest to clear out later.</li></ol>`
-    : '<p class="note">Do this on your phone, so the alerts show up there. On a computer, open the downloaded file with your calendar app.</p>';
-  $('calBody').innerHTML = `
-    <p>${first ? `Get an alert on your phone at 9 AM for ${all.length === 1 ? 'your 1 bill or payday' : `your ${all.length} bills and paydays`}. They repeat, so you add them once.` : d.same && !calSent ? 'Your calendar has everything. You only need to come back here if a bill or payday changes.' : calSent ? 'Follow these steps to finish:' : 'Some things changed since you added them.'}</p>
-    ${first || !calSent ? `<label>First alert for bills <select id="calWhen">${Object.entries(REMIND).map(([k, l]) => `<option value="${k}"${+k === calRemind ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
-    <p class="note">You also get one on the day itself, unless the bill is on autopay.</p>` : ''}
-    ${!first && d.drop.length ? `<p class="empty need-box"><b>First, delete these from your calendar:</b> ${esc(d.drop.join(', '))}. Pick "Delete All Future Events" for each one.</p>` : ''}
-    ${calSent || first || d.add.length ? how : ''}
-    <div class="row-btns">${first ? btn('cal-get', 'Add to my calendar') : d.same ? '' : d.add.length ? btn('cal-get', `Add ${d.add.length === 1 ? 'the new one' : `the ${d.add.length} new ones`}`) : btn('cal-done', 'I deleted them')}
-      ${first ? '' : btn('cal-all', 'Get the whole file again', true)}${!first && onIOS ? btn('cal-other', 'Nothing opened? Try another way', true) : ''}${first ? '' : btn('cal-off', 'Stop using calendar reminders', true)}</div>`;
+  const d = calDiff(calRemind), wait = !demo && calWait(), n = calEvents(calRemind).length;
+  const btn = (act, text, ghost) => `<button type="button" class="btn wide${ghost ? ' ghost' : ''}" data-act="${act}">${text}</button>`, btns = l => `<div class="row-btns">${l.filter(Boolean).join('')}</div>`;
+  // An iPhone shows "Add All" when the file is opened from Mail or Messages. From the Files app it often shows only a preview.
+  const how = onIOS ? `<ol class="steps"><li>Tap ${wait ? '<b>Send it again</b>' : 'the green button'}, pick <b>Mail</b>, and send the file to yourself.</li><li>Open that email in the iPhone's <b>Mail</b> app and tap the file.</li><li>Tap <b>Add All</b>, then pick a calendar.</li></ol>
+      <p class="note">Don't use the Mail app? Pick <b>Messages</b> and text it to yourself. Saving it to Files often shows the events with no way to add them.</p>`
+    : onPhone ? '<ol class="steps"><li>Open the downloaded file with your calendar app.</li><li>Save the events.</li></ol>'
+    : `<p class="empty need-box"><b>Do this on your phone.</b> Open this app there, go to <b>Bills</b> and tap <b>${wait ? 'Finish' : d ? 'Update' : 'Set up'}</b>. Alerts only show up where the events are.</p>
+      <p class="note">Or download the file here, email it to yourself, and open that email on your phone. On an iPhone, use the Mail app, tap the file, then tap <b>Add All</b>.</p>`;
+  const send = onIOS ? 'Send the file to myself' : 'Download the file', here = onIOS && !installed() && btn('cal-here', 'Open the file here instead', true), off = btn('cal-off', 'Stop using calendar reminders', true);
+  const when = `<label>First alert for bills <select id="calWhen">${Object.entries(REMIND).map(([k, l]) => `<option value="${k}"${+k === calRemind ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    <p class="note">You also get one on the day itself, unless the bill is on autopay.</p>`;
+  const drop = d && d.drop.length ? `<p class="empty need-box"><b>First, delete these from your calendar:</b> ${esc(d.drop.join(', '))}. Pick "Delete All Future Events" for each one.</p>` : '';
+  $('calBody').innerHTML = wait ? `<p><b>Do you see the events in your Calendar app?</b> Look for one like "${esc(Object.values(wait.items || {}).map(x => x.title)[0] || 'Rent due')}". The dots inside this app don't count.</p>
+      ${btns([btn('cal-yes', 'Yes, they\'re there')])}
+      <h3 class="sub">If not, try again</h3>${drop}${how}${btns([btn('cal-get', onIOS ? 'Send it again' : 'Download it again', true), here, off])}`
+    : !d ? `<p>Get an alert on your phone at 9 AM for ${n === 1 ? 'your 1 bill or payday' : `your ${n} bills and paydays`}. They repeat, so you add them once.</p>${when}${how}${btns([btn('cal-get', send, !onPhone), here])}`
+    : d.same ? `<p>Your calendar has everything. You only need to come back here if a bill or payday changes.</p>${when}${btns([btn('cal-all', 'Get the whole file again', true), off])}`
+    : `<p>Some things changed since you added them.</p>${when}${drop}${d.add.length ? how : ''}${btns([d.add.length ? btn('cal-get', send, !onPhone) : btn('cal-done', 'I deleted them'), d.add.length && here, off])}`;
 }
-function calSave() { // remember what the calendar should now hold
+const calHold = () => { // what the calendar holds once the file is added
   const all = calEvents(calRemind), dated = all.filter(e => !e.rule).map(e => e.on[e.on.length - 1][0]).sort();
-  S().calendar = { at: today(), remind: calRemind, until: dated[0] || '', items: Object.fromEntries(all.map(e => [e.key, { v: e.v, title: e.title }])) };
-  touchSettings(); render();
+  return { at: today(), remind: calRemind, until: dated[0] || '', items: Object.fromEntries(all.map(e => [e.key, { v: e.v, title: e.title }])) };
+};
+function calConfirm(c) { // only now do reminders count as on
+  if (S().calendar && !S().calendar.ok) delete S().calendar;
+  S().calendar = { ...c, ok: true }; delete S().calTry; touchSettings(); render();
 }
-let calLast = null; // the last file made, for "Try another way"
-async function getCal(mode) { // mode: new (only what changed), all, other (same file, opened the other way)
+async function getCal(mode) { // mode: new (only what changed), all, here (opened in Safari instead of sent)
   if (demo) { toast('Exit the demo first. These are made-up bills.'); $('calDlg').close(); return; }
-  const d = calDiff(calRemind), text = mode === 'other' && calLast ? calLast : icsFile(mode === 'new' && d ? d.add : calEvents(calRemind)), name = 'bills-and-paydays.ics';
-  calLast = text;
-  const file = new File([text], name, { type: 'text/calendar' }), share = onIOS && installed() !== (mode === 'other') && navigator.canShare && navigator.canShare({ files: [file] });
-  if (share) { try { await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; saveFile(text, name, 'text/calendar'); } }
-  calSent = true; calSave(); drawCal();
+  const d = calDiff(calRemind), text = icsFile(mode !== 'all' && d && d.add.length ? d.add : calEvents(calRemind)), name = 'bills-and-paydays.ics';
+  const file = new File([text], name, { type: 'text/calendar' }), share = mode !== 'here' && onIOS && navigator.canShare && navigator.canShare({ files: [file] });
+  if (share) { try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') toast('Sharing didn\'t work. Try again.'); return; } }
+  if (S().calendar && !S().calendar.ok) delete S().calendar;
+  S().calTry = calHold(); touchSettings(); render(); drawCal(); $('calDlg').scrollTop = 0;
   if (share) return;
-  if (onIOS && !installed()) { await persistChain; const u = URL.createObjectURL(file); location.href = u; setTimeout(() => URL.revokeObjectURL(u), 60000); } // Safari shows its own "Add All" list
+  if (mode === 'here') { await persistChain; const u = URL.createObjectURL(file); location.href = u; setTimeout(() => URL.revokeObjectURL(u), 60000); } // Safari can show its own "Add All" list
   else saveFile(text, name, 'text/calendar');
 }
 document.addEventListener('change', e => { if (e.target.id === 'calWhen') { calRemind = +e.target.value; drawCal(); } });
 function calCard() { // on the Bills page
   if (!live(data.bills).length) return '';
-  const c = S().calendar, stale = calStale();
-  return `<section class="card calrem"><div class="grow"><h2>${stale ? 'Your calendar needs an update' : c ? 'Calendar reminders are on' : 'Get reminded on your phone'}</h2>
-    <p class="note">${stale ? changedText(stale) : c ? `Added ${shortDate(c.at)}. Bills and paydays alert you at 9 AM.` : 'Put your bills and paydays in your phone\'s calendar, with alerts before they\'re due.'}</p></div>
-    <button type="button" class="btn small${c && !stale ? ' ghost' : ''}" data-act="cal-open">${stale ? 'Update' : c ? 'Change' : 'Set up'}</button></section>`;
+  const c = calOn(), stale = calStale(), wait = !demo && calWait();
+  return `<section class="card calrem"><div class="grow"><h2>${wait ? 'Finish your phone reminders' : stale ? 'Your calendar needs an update' : c ? 'Calendar reminders are on' : 'Get reminded on your phone'}</h2>
+    <p class="note">${wait ? 'The file is made. Check that the events are in your Calendar app.' : stale ? changedText(stale) : c ? `Added ${shortDate(c.at)}. Bills and paydays alert you at 9 AM.` : 'Put your bills and paydays in your phone\'s calendar, with alerts before they\'re due.'}</p></div>
+    <button type="button" class="btn small${c && !stale && !wait ? ' ghost' : ''}" data-act="cal-open">${wait ? 'Finish' : stale ? 'Update' : c ? 'Change' : 'Set up'}</button></section>`;
 }
 const changedText = d => esc(d.add.length ? `New or changed: ${listOf(d.add.map(e => e.title))}` : `To remove: ${listOf(d.drop)}`);
 
@@ -1909,9 +1921,10 @@ document.addEventListener('click', e => {
   else if (act === 'cal-open') openCal();
   else if (act === 'cal-get') getCal('new');
   else if (act === 'cal-all') getCal('all');
-  else if (act === 'cal-other') getCal('other');
-  else if (act === 'cal-done') { calSave(); $('calDlg').close(); toast('Your calendar is up to date'); }
-  else if (act === 'cal-off') { delete S().calendar; touchSettings(); render(); $('calDlg').close(); toast('Reminders off here. Delete the events from your calendar to stop the alerts.'); }
+  else if (act === 'cal-here') getCal('here');
+  else if (act === 'cal-yes') { calConfirm(calWait()); $('calDlg').close(); toast('Calendar reminders are on'); }
+  else if (act === 'cal-done') { calConfirm(calHold()); $('calDlg').close(); toast('Your calendar is up to date'); }
+  else if (act === 'cal-off') { delete S().calendar; delete S().calTry; touchSettings(); render(); $('calDlg').close(); toast('Reminders off here. Delete the events from your calendar to stop the alerts.'); }
   else if (act === 'year-open') openYear(el.dataset.y);
   else if (act === 'year-save') { saveFile(yearFile(el.dataset.y), `pay-summary-${el.dataset.y}.html`, 'text/html'); $('yearDlg').close(); toast('Summary downloaded'); }
   else if (act === 'lock-on') lockOn();
